@@ -41,22 +41,24 @@ data class StorageVolumeInfo(
  * ES File Explorer file categories.
  */
 enum class FileCategory(val label: String, val extensions: Set<String>) {
-    IMAGES("Imagens", setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "svg", "heic")),
-    VIDEOS("Vídeos", setOf("mp4", "mkv", "avi", "mov", "flv", "webm", "3gp", "ts")),
-    AUDIO("Músicas", setOf("mp3", "wav", "flac", "aac", "m4a", "ogg", "opus", "wma")),
-    DOCUMENTS("Documentos", setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "epub", "csv")),
-    APPS("Aplicativos", setOf("apk", "xapk", "apks")),
-    ARCHIVES("Compactados", setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz")),
-    DOWNLOADS("Downloads", emptySet()),
-    RECYCLE_BIN("Lixeira", emptySet())
+    IMAGES("Fotografias", setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "svg", "heic")),
+    VIDEOS("Filmes", setOf("mp4", "mkv", "avi", "mov", "flv", "webm", "3gp", "ts")),
+    AUDIO("Música", setOf("mp3", "wav", "flac", "aac", "m4a", "ogg", "opus", "wma")),
+    DOCUMENTS("Livros", setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "epub", "csv")),
+    APPS("APP", setOf("apk", "xapk", "apks")),
+    ARCHIVES("Arquivado", setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz")),
+    DOWNLOADS("Download", emptySet()),
+    RECYCLE_BIN("Reciclagem", emptySet())
 }
 
 /**
  * Sorting criteria.
  */
 enum class SortOption {
-    NAME_ASC, NAME_DESC,
-    DATE_DESC, DATE_ASC,
-    SIZE_DESC, SIZE_ASC,
-    TYPE_ASC
+    NAME_ASC, NAME_DESC, DATE_DESC, DATE_ASC, SIZE_DESC, SIZE_ASC, TYPE_ASC, TYPE_DESC;
+
+    companion object {
+        /** Ordem persistida em KEY_SORT_OPTION; os cinco primeiros mantêm os índices antigos. */
+        val PERSISTED = listOf(NAME_ASC, NAME_DESC, DATE_DESC, SIZE_DESC, TYPE_ASC, DATE_ASC, SIZE_ASC, TYPE_DESC)
+    }
 }

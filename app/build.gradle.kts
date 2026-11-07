@@ -58,4 +58,11 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.4")
     implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.4")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.4")
+
+    // Rede: clientes SMB, FTP e WebDAV
+    implementation("com.hierynomus:smbj:0.15.0")
+    implementation("commons-net:commons-net:3.13.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    testImplementation("junit:junit:4.13.2")
 }

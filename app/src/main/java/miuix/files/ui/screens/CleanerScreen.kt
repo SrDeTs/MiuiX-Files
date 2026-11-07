@@ -63,15 +63,7 @@ fun CleanerScreen(
     }
 
     Column(modifier = modifier.fillMaxSize().background(EsBgColor)) {
-        Row(
-            Modifier.fillMaxWidth().background(EsTopColor).statusBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onNavigateBack), contentAlignment = Alignment.Center) {
-                Image(painterResource(R.drawable.toolbar_return), null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(EsTextPrimary))
-            }
-            Spacer(Modifier.width(8.dp))
-            Text("Analis. de espaço / Cleaner", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = EsTextPrimary, modifier = Modifier.weight(1f))
+        EsSubHeader("Analis. de espaço / Cleaner", onNavigateBack) {
             Box(Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).clickable { runScan(force = true) }, contentAlignment = Alignment.Center) {
                 Image(painterResource(R.drawable.toolbar_refresh), null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(EsTextPrimary))
             }

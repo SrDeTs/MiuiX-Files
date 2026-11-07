@@ -25,7 +25,9 @@ data class InstalledAppItem(
     val iconBitmap: ImageBitmap? = null,
     val sourceDir: String,
     val apkSize: Long,
-    val isSystemApp: Boolean
+    val isSystemApp: Boolean,
+    val isExternalStorage: Boolean = false,
+    val hasBackup: Boolean = false
 )
 
 object AppManager {
@@ -37,14 +39,20 @@ object AppManager {
     private fun drawableToImageBitmap(drawable: Drawable?): ImageBitmap? {
         if (drawable == null) return null
         return runCatching {
-            val w = drawable.intrinsicWidth.coerceIn(1, 96)
-            val h = drawable.intrinsicHeight.coerceIn(1, 96)
+            val w = drawable.intrinsicWidth.coerceIn(1, 144)
+            val h = drawable.intrinsicHeight.coerceIn(1, 144)
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
             drawable.setBounds(0, 0, w, h)
             drawable.draw(canvas)
             bmp.asImageBitmap()
         }.getOrNull()
+    }
+
+    fun getBackupDir(context: Context): File {
+        val prefs = context.getSharedPreferences(miuix.files.ui.theme.MiuiXFilesPreferences.PREFS_NAME, Context.MODE_PRIVATE)
+        val customRelPath = prefs.getString(miuix.files.ui.theme.MiuiXFilesPreferences.KEY_BACKUP_DIR, "backups/apps") ?: "backups/apps"
+        return if (customRelPath.startsWith("/")) File(customRelPath) else File(Environment.getExternalStorageDirectory(), customRelPath)
     }
 
     suspend fun getInstalledApps(context: Context, forceRefresh: Boolean = false): List<InstalledAppItem> = withContext(Dispatchers.IO) {
@@ -54,13 +62,18 @@ object AppManager {
         val pm = context.packageManager
         val packages = pm.getInstalledPackages(0)
         val list = ArrayList<InstalledAppItem>(packages.size)
+        val backupDir = getBackupDir(context)
+        val backupNames = backupDir.list()?.toSet() ?: emptySet()
 
         for (pInfo in packages) {
             val app = pInfo.applicationInfo ?: continue
             val isSystem = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val isExternal = (app.flags and ApplicationInfo.FLAG_EXTERNAL_STORAGE) != 0
             val sourceFile = File(app.sourceDir)
             val name = pm.getApplicationLabel(app).toString()
             val version = pInfo.versionName ?: "1.0"
+            val sanitizedName = name.replace("[^a-zA-Z0-9.-]".toRegex(), "_")
+            val hasBkp = backupNames.any { it.startsWith("${sanitizedName}_") && it.endsWith(".apk") }
             val icon = runCatching { pm.getApplicationIcon(app) }.getOrNull()
 
             list.add(
@@ -72,7 +85,9 @@ object AppManager {
                     iconBitmap = drawableToImageBitmap(icon),
                     sourceDir = app.sourceDir,
                     apkSize = sourceFile.length(),
-                    isSystemApp = isSystem
+                    isSystemApp = isSystem,
+                    isExternalStorage = isExternal,
+                    hasBackup = hasBkp
                 )
             )
         }

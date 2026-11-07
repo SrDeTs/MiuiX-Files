@@ -53,6 +53,11 @@ import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.utils.SinkFeedback
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.pressable
+import miuix.files.ui.theme.rememberBoolPref
+import miuix.files.ui.components.EsListDialog
+import miuix.files.ui.components.EsMenuRow
+import miuix.files.ui.components.EsPopupMenu
+import miuix.files.ui.components.EsViewDialog
 import java.io.File
 
 @Composable
@@ -68,6 +73,8 @@ fun ExplorerScreen(
     onAddTab: (() -> Unit)? = null,
     onCurrentDirChange: (File) -> Unit = {},
     onAnalyzerClick: (() -> Unit)? = null,
+    onHistory: () -> Unit = {},
+    onWindows: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -79,20 +86,15 @@ fun ExplorerScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showHidden by remember { mutableStateOf(prefs.getBoolean(MiuiXFilesPreferences.KEY_SHOW_HIDDEN, false)) }
     val savedSortIndex = remember(prefs) { prefs.getInt(MiuiXFilesPreferences.KEY_SORT_OPTION, 0) }
-    val initialSort = remember(savedSortIndex) {
-        when (savedSortIndex) {
-            1 -> SortOption.NAME_DESC
-            2 -> SortOption.DATE_DESC
-            3 -> SortOption.SIZE_DESC
-            4 -> SortOption.TYPE_ASC
-            else -> SortOption.NAME_ASC
-        }
-    }
+    var viewMode by remember { mutableIntStateOf(MiuiXFilesPreferences.viewMode(context)) }
+    val isGridView = viewMode < 3
+    val viewGridColumns = 4 + viewMode.coerceAtMost(2)
+    val listIconSize = listOf(48.dp, 38.dp, 30.dp)[viewMode % 3]
+    val listShowDetails = viewMode >= 6
+    val initialSort = remember(savedSortIndex) { SortOption.PERSISTED.getOrElse(savedSortIndex) { SortOption.NAME_ASC } }
     var currentSort by remember { mutableStateOf(initialSort) }
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val defaultViewMode = remember(prefs) { prefs.getInt(MiuiXFilesPreferences.KEY_DEFAULT_VIEW_MODE, 0) }
-    var isGridView by remember { mutableStateOf(defaultViewMode != 2) } // 0: 4-col Grid, 1: 5-col Compact Grid, 2: Detailed List
-    val gridColumnCount = if (defaultViewMode == 1) 5 else 4
+    val showClipboardTab = rememberBoolPref(MiuiXFilesPreferences.KEY_SHOW_CLIPBOARD_TAB, true)
     val foldersFirst = remember(prefs) { prefs.getBoolean(MiuiXFilesPreferences.KEY_FOLDERS_FIRST, true) }
     val pinMediaFolders = remember(prefs) { prefs.getBoolean(MiuiXFilesPreferences.KEY_PIN_MEDIA_FOLDERS, true) }
     val isSelectionMode = selectedPaths.isNotEmpty()
@@ -111,10 +113,10 @@ fun ExplorerScreen(
     var showSearchBar by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showViewMenu by remember { mutableStateOf(false) }
-    var viewGridColumns by remember(defaultViewMode) { mutableIntStateOf(if (defaultViewMode == 1) 5 else 4) }
     var showSelectionMoreDialog by remember { mutableStateOf(false) }
     var showOpenAsDialog by remember { mutableStateOf(false) }
     var showPropertiesDialog by remember { mutableStateOf(false) }
+    var transferMode by remember { mutableStateOf<FileOperations.ClipboardMode?>(null) }
     var tappedApkFile by remember { mutableStateOf<File?>(null) }
 
     // 1:1 ES File Explorer Drag & Drop state (only active on ALREADY selected items; moves directly without popup)
@@ -155,6 +157,19 @@ fun ExplorerScreen(
         refreshFiles()
     }
 
+    fun requestDelete() {
+        if (prefs.getBoolean(MiuiXFilesPreferences.KEY_CONFIRM_BEFORE_DELETE, true)) {
+            showDeleteDialog = true
+            return
+        }
+        val useRecycle = prefs.getBoolean(MiuiXFilesPreferences.KEY_USE_RECYCLE_BIN, true)
+        val targets = files.filter { selectedPaths.contains(it.path) }.map { it.file }
+        scope.launch {
+            if (useRecycle) FileOperations.moveToRecycle(targets) else FileOperations.deleteFiles(targets)
+            refreshFiles()
+        }
+    }
+
     BackHandler {
         if (isSelectionMode) {
             selectedPaths = emptySet()
@@ -172,18 +187,14 @@ fun ExplorerScreen(
         val base = if (searchQuery.isBlank()) files
         else files.filter { it.name.contains(searchQuery, ignoreCase = true) }
 
+        val ordered = if (foldersFirst) base else StorageManager.sortList(base, currentSort)
         if (pinMediaFolders && currentSort == SortOption.NAME_ASC && (currentDir.name == "0" || currentDir.absolutePath == "/sdcard")) {
             val pinned = listOf("dcim", "download")
-            val dirs = base.filter { it.isDirectory }
-            val nonDirs = base.filter { !it.isDirectory }
-            val pinnedDirs = dirs.filter { it.name.lowercase() in pinned }
+            val pinnedDirs = ordered.filter { it.isDirectory && it.name.lowercase() in pinned }
                 .sortedBy { pinned.indexOf(it.name.lowercase()) }
-            val otherDirs = dirs.filter { it.name.lowercase() !in pinned }
-            pinnedDirs + otherDirs + nonDirs
-        } else if (!foldersFirst) {
-            base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            pinnedDirs + ordered.filterNot { it in pinnedDirs }
         } else {
-            base
+            ordered
         }
     }
 
@@ -281,8 +292,7 @@ fun ExplorerScreen(
                     selectedPaths = emptySet()
                 }
                 4 -> {
-                    // Delete confirmation dialog
-                    showDeleteDialog = true
+                    requestDelete()
                 }
             }
         } else if (dragStartedMoving && targetPath != null) {
@@ -392,6 +402,12 @@ fun ExplorerScreen(
                             emptySet()
                         } else {
                             displayFiles.map { it.path }.toSet()
+                        }
+                    },
+                    onSelectInterval = {
+                        val indices = displayFiles.indices.filter { selectedPaths.contains(displayFiles[it].path) }
+                        if (indices.isNotEmpty()) {
+                            selectedPaths = displayFiles.subList(indices.first(), indices.last() + 1).map { it.path }.toSet()
                         }
                     }
                 )
@@ -542,6 +558,8 @@ fun ExplorerScreen(
                                 val isDropTarget = item.isDirectory && hoveredFolderPath == item.path
                                 FileListItem(
                                     item = item,
+                                    iconSize = listIconSize,
+                                    showDetails = listShowDetails,
                                     isSelected = isSelected,
                                     isSelectionMode = isSelectionMode,
                                     isBeingDragged = isBeingDragged,
@@ -575,7 +593,7 @@ fun ExplorerScreen(
 
                 // Right-edge semi-circular Clipboard Tab (1:1 ES File Explorer)
                 EsClipboardSideTab(
-                    clipboard = if (!isSelectionMode) clipboardState else null,
+                    clipboard = if (!isSelectionMode && showClipboardTab) clipboardState else null,
                     onPaste = {
                         scope.launch {
                             FileOperations.paste(currentDir)
@@ -619,7 +637,7 @@ fun ExplorerScreen(
                                 FileOperations.currentClipboard = FileOperations.ClipboardItem(selectedFiles, FileOperations.ClipboardMode.CUT)
                                 selectedPaths = emptySet()
                             },
-                            onDelete = { showDeleteDialog = true },
+                            onDelete = { requestDelete() },
                             onRename = {
                                 if (selectedPaths.size > 1) {
                                     val first = files.firstOrNull { selectedPaths.contains(it.path) }
@@ -974,89 +992,40 @@ fun ExplorerScreen(
 
     // New Type Choice (Pasta vs Arquivo)
     if (showNewTypeDialog) {
-        OverlayDialog(
-            show = showNewTypeDialog,
-            onDismissRequest = { showNewTypeDialog = false },
+        EsListDialog(
             title = "Novo",
-            content = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(
-                        text = "Pasta",
-                        onClick = {
-                            showNewTypeDialog = false
-                            newFolderName = ""
-                            showNewFolderDialog = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    TextButton(
-                        text = "Arquivo",
-                        onClick = {
-                            showNewTypeDialog = false
-                            newFolderName = ""
-                            showNewFileDialog = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    TextButton(
-                        text = "Cancelar",
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                        onClick = { showNewTypeDialog = false },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+            items = listOf(
+                "Pasta" to {
+                    showNewTypeDialog = false
+                    newFolderName = ""
+                    showNewFolderDialog = true
+                },
+                "Arquivo" to {
+                    showNewTypeDialog = false
+                    newFolderName = ""
+                    showNewFileDialog = true
                 }
-            }
+            ),
+            onDismiss = { showNewTypeDialog = false }
         )
     }
 
     // 1:1 View Mode & Sort Dialog ("Visualizar")
     if (showViewMenu) {
-        OverlayDialog(
-            show = showViewMenu,
-            onDismissRequest = { showViewMenu = false },
-            title = "Visualizar",
-            content = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Modo de Exibição", fontSize = 12.sp, color = EsTextSecondary, fontWeight = FontWeight.Bold)
-                    TextButton(
-                        text = if (isGridView && viewGridColumns == 4) "✓ Ícone Grande (4 colunas)" else "Ícone Grande (4 colunas)",
-                        onClick = {
-                            isGridView = true
-                            viewGridColumns = 4
-                            prefs.edit().putInt(MiuiXFilesPreferences.KEY_DEFAULT_VIEW_MODE, 0).apply()
-                            showViewMenu = false
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    TextButton(
-                        text = if (isGridView && viewGridColumns == 5) "✓ Ícone Médio (5 colunas)" else "Ícone Médio (5 colunas)",
-                        onClick = {
-                            isGridView = true
-                            viewGridColumns = 5
-                            prefs.edit().putInt(MiuiXFilesPreferences.KEY_DEFAULT_VIEW_MODE, 1).apply()
-                            showViewMenu = false
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    TextButton(
-                        text = if (!isGridView) "✓ Lista Detalhada" else "Lista Detalhada",
-                        onClick = {
-                            isGridView = false
-                            prefs.edit().putInt(MiuiXFilesPreferences.KEY_DEFAULT_VIEW_MODE, 2).apply()
-                            showViewMenu = false
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    TextButton(
-                        text = "Fechar",
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                        onClick = { showViewMenu = false },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
+        EsViewDialog(
+            viewMode = viewMode,
+            sort = currentSort,
+            onViewMode = {
+                viewMode = it
+                prefs.edit().putInt(MiuiXFilesPreferences.KEY_VIEW_MODE, it).apply()
+                showViewMenu = false
+            },
+            onSort = {
+                currentSort = it
+                prefs.edit().putInt(MiuiXFilesPreferences.KEY_SORT_OPTION, SortOption.PERSISTED.indexOf(it)).apply()
+                showViewMenu = false
+            },
+            onDismiss = { showViewMenu = false }
         )
     }
 
@@ -1249,87 +1218,45 @@ fun ExplorerScreen(
     }
 
     if (showMoreMenu) {
-        OverlayDialog(
-            show = showMoreMenu,
-            onDismissRequest = { showMoreMenu = false },
-            title = "Opções e Ordenação",
-            content = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(
-                        text = "Ordenar por Nome (A-Z)",
-                        onClick = { currentSort = SortOption.NAME_ASC; showMoreMenu = false },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    TextButton(
-                        text = "Ordenar por Nome (Z-A)",
-                        onClick = { currentSort = SortOption.NAME_DESC; showMoreMenu = false },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    TextButton(
-                        text = "Ordenar por Data (Mais recente)",
-                        onClick = { currentSort = SortOption.DATE_DESC; showMoreMenu = false },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    TextButton(
-                        text = "Ordenar por Tamanho (Maior)",
-                        onClick = { currentSort = SortOption.SIZE_DESC; showMoreMenu = false },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    TextButton(
-                        text = if (selectedPaths.size == displayFiles.size && displayFiles.isNotEmpty()) "Desmarcar Tudo" else "Selecionar Tudo (${displayFiles.size})",
-                        onClick = {
-                            selectedPaths = if (selectedPaths.size == displayFiles.size) emptySet()
-                            else displayFiles.map { it.path }.toSet()
-                            showMoreMenu = false
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    TextButton(
-                        text = if (showHidden) "Ocultar Arquivos Ocultos" else "Mostrar Arquivos Ocultos",
-                        onClick = {
-                            showHidden = !showHidden
-                            prefs.edit().putBoolean(MiuiXFilesPreferences.KEY_SHOW_HIDDEN, showHidden).apply()
-                            showMoreMenu = false
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    TextButton(
-                        text = "Fechar",
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                        onClick = { showMoreMenu = false },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+        EsPopupMenu(onDismiss = { showMoreMenu = false }) {
+            EsMenuRow("Histórico", R.drawable.toolbar_history) {
+                showMoreMenu = false
+                onHistory()
+            }
+            if (onAnalyzerClick != null) {
+                EsMenuRow("Analisador de arquivos", R.drawable.toolbar_analyer) {
+                    showMoreMenu = false
+                    onAnalyzerClick()
                 }
             }
-        )
+            EsMenuRow("Janelas", R.drawable.toolbar_windows) {
+                showMoreMenu = false
+                onWindows()
+            }
+        }
     }
 
     if (showSelectionMoreDialog) {
         val selectedFiles = remember(files, selectedPaths) {
             files.filter { selectedPaths.contains(it.path) }.map { it.file }
         }
-        OverlayDialog(
-            show = showSelectionMoreDialog,
-            onDismissRequest = { showSelectionMoreDialog = false },
-            title = "Ações (${selectedFiles.size})",
-            content = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        EsPopupMenu(onDismiss = { showSelectionMoreDialog = false }) {
                     if (selectedFiles.size == 1 && selectedFiles.first().isFile) {
-                        TextButton(
-                            text = "Abrir como...",
+                        EsMenuRow(
+                            iconRes = R.drawable.toolbar_open,
+                        text = "Abrir como...",
                             onClick = {
                                 showSelectionMoreDialog = false
                                 showOpenAsDialog = true
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                            }
                         )
                     }
                     if (selectedFiles.size == 1) {
                         val single = selectedFiles.first()
                         val isFav = remember(single) { MiuiXFilesPreferences.isFavorite(context, single) }
-                        TextButton(
-                            text = if (isFav) "Remover dos Favoritos" else "Adicionar aos Favoritos",
+                        EsMenuRow(
+                            iconRes = R.drawable.toolbar_favorites,
+                        text = if (isFav) "Remover dos Favoritos" else "Adicionar aos Favoritos",
                             onClick = {
                                 val added = MiuiXFilesPreferences.toggleFavorite(context, single)
                                 showSelectionMoreDialog = false
@@ -1339,23 +1266,23 @@ fun ExplorerScreen(
                                     if (added) "Adicionado aos Favoritos" else "Removido dos Favoritos",
                                     android.widget.Toast.LENGTH_SHORT
                                 ).show()
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                            }
                         )
-                        TextButton(
-                            text = "Copiar Caminho Completo",
+                        EsMenuRow(
+                            iconRes = R.drawable.toolbar_copy,
+                        text = "Copiar Caminho Completo",
                             onClick = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                                 cm?.setPrimaryClip(android.content.ClipData.newPlainText("path", single.absolutePath))
                                 showSelectionMoreDialog = false
                                 selectedPaths = emptySet()
                                 android.widget.Toast.makeText(context, "Caminho copiado: ${single.absolutePath}", android.widget.Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                            }
                         )
                         val isHiddenItem = single.name.startsWith(".")
-                        TextButton(
-                            text = if (isHiddenItem) "Desocultar (remover '.' do nome)" else "Ocultar (adicionar '.' ao nome)",
+                        EsMenuRow(
+                            iconRes = R.drawable.toolbar_hide,
+                        text = if (isHiddenItem) "Desocultar (remover '.' do nome)" else "Ocultar (adicionar '.' ao nome)",
                             onClick = {
                                 showSelectionMoreDialog = false
                                 val targetName = if (isHiddenItem) single.name.removePrefix(".") else ".${single.name}"
@@ -1365,12 +1292,12 @@ fun ExplorerScreen(
                                         refreshFiles()
                                     }
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                            }
                         )
                     }
-                    TextButton(
-                        text = "Compactar em .ZIP",
+                    EsMenuRow(
+                        iconRes = R.drawable.toolbar_compress,
+                        text = "Compactar",
                         onClick = {
                             showSelectionMoreDialog = false
                             zipArchiveName = if (selectedFiles.size == 1) {
@@ -1379,12 +1306,12 @@ fun ExplorerScreen(
                                 "${currentDir.name.ifBlank { "Arquivo" }}.zip"
                             }
                             showZipDialog = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
+                        }
                     )
                     if (selectedFiles.size == 1 && selectedFiles.first().extension.lowercase() == "zip") {
-                        TextButton(
-                            text = "Extrair para /${selectedFiles.first().nameWithoutExtension}/",
+                        EsMenuRow(
+                            iconRes = R.drawable.toolbar_extractto,
+                        text = "Extrair para /${selectedFiles.first().nameWithoutExtension}/",
                             onClick = {
                                 showSelectionMoreDialog = false
                                 val zf = selectedFiles.first()
@@ -1393,11 +1320,11 @@ fun ExplorerScreen(
                                     FileOperations.unzip(zf, File(currentDir, zf.nameWithoutExtension))
                                     refreshFiles()
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                            }
                         )
-                        TextButton(
-                            text = "Extrair no Diretório Atual",
+                        EsMenuRow(
+                            iconRes = R.drawable.toolbar_extractto,
+                        text = "Extrair no Diretório Atual",
                             onClick = {
                                 showSelectionMoreDialog = false
                                 val zf = selectedFiles.first()
@@ -1406,16 +1333,16 @@ fun ExplorerScreen(
                                     FileOperations.unzip(zf, currentDir)
                                     refreshFiles()
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                            }
                         )
                     }
-                    TextButton(
-                        text = "Compartilhar / Enviar",
+                    EsMenuRow(
+                        iconRes = R.drawable.toolbar_share,
+                        text = "Compartilhar",
                         onClick = {
                             showSelectionMoreDialog = false
                             val filesOnly = selectedFiles.filter { it.isFile }
-                            if (filesOnly.isEmpty()) return@TextButton
+                            if (filesOnly.isEmpty()) return@EsMenuRow
                             selectedPaths = emptySet()
                             runCatching {
                                 if (filesOnly.size == 1) {
@@ -1439,26 +1366,42 @@ fun ExplorerScreen(
                                     context.startActivity(android.content.Intent.createChooser(intent, "Compartilhar ${filesOnly.size} arquivos"))
                                 }
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth()
+                        }
                     )
-                    TextButton(
+                    EsMenuRow(
+                        iconRes = R.drawable.toolbar_property,
                         text = "Propriedades",
                         onClick = {
                             showSelectionMoreDialog = false
                             showPropertiesDialog = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
+                        }
                     )
-                    Spacer(Modifier.height(4.dp))
-                    TextButton(
-                        text = "Cancelar",
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                        onClick = { showSelectionMoreDialog = false },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    EsMenuRow(text = "Mover para", iconRes = R.drawable.toolbar_moveto, onClick = {
+                        showSelectionMoreDialog = false
+                        transferMode = FileOperations.ClipboardMode.CUT
+                    })
+                    EsMenuRow(text = "Copiar para", iconRes = R.drawable.toolbar_copy, onClick = {
+                        showSelectionMoreDialog = false
+                        transferMode = FileOperations.ClipboardMode.COPY
+                    })
+        }
+    }
+
+    transferMode?.let { mode ->
+        DirPickerDialog(
+            title = if (mode == FileOperations.ClipboardMode.CUT) "Mover para" else "Copiar para",
+            initial = currentDir,
+            onPick = { target ->
+                val picked = files.filter { selectedPaths.contains(it.path) }.map { it.file }
+                transferMode = null
+                selectedPaths = emptySet()
+                FileOperations.currentClipboard = FileOperations.ClipboardItem(picked, mode)
+                scope.launch {
+                    FileOperations.paste(target)
+                    refreshFiles()
                 }
-            }
+            },
+            onDismiss = { transferMode = null }
         )
     }
 
@@ -1657,12 +1600,14 @@ private fun ExplorerBottomActionItem(
             modifier = Modifier.size(23.dp),
             colorFilter = ColorFilter.tint(EsTextPrimary.copy(alpha = 0.88f))
         )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = title,
-            fontSize = 10.5.sp,
-            color = EsTextSecondary,
-            fontWeight = FontWeight.Normal
-        )
+        if (rememberBoolPref(MiuiXFilesPreferences.KEY_TOOLBAR_SHOW_NAME, true)) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = title,
+                fontSize = 10.5.sp,
+                color = EsTextSecondary,
+                fontWeight = FontWeight.Normal
+            )
+        }
     }
 }

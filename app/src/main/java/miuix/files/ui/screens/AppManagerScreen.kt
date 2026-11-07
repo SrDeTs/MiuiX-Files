@@ -58,15 +58,7 @@ fun AppManagerScreen(
     }
 
     Column(modifier = modifier.fillMaxSize().background(miuix.files.ui.components.EsBgColor)) {
-        Row(
-            Modifier.fillMaxWidth().background(miuix.files.ui.components.EsTopColor).statusBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onNavigateBack), contentAlignment = Alignment.Center) {
-                Image(androidx.compose.ui.res.painterResource(miuix.files.R.drawable.toolbar_return), null, Modifier.size(24.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(miuix.files.ui.components.EsTextPrimary))
-            }
-            Spacer(Modifier.width(8.dp))
-            Text("Gerenciador de APPs (${filteredApps.size})", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = miuix.files.ui.components.EsTextPrimary, modifier = Modifier.weight(1f))
+        EsSubHeader("Gerenciador de APPs (${filteredApps.size})", onNavigateBack) {
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -275,8 +267,16 @@ fun AppManagerScreen(
                                 textColor = androidx.compose.ui.graphics.Color.White
                             ),
                             onClick = {
-                                AppManager.uninstallApp(context, app.packageName)
                                 selectedApp = null
+                                scope.launch {
+                                    val autoBackup = miuix.files.ui.theme.MiuiXFilesPreferences.prefs(context)
+                                        .getBoolean(miuix.files.ui.theme.MiuiXFilesPreferences.KEY_AUTO_APP_BACKUP, false)
+                                    if (autoBackup && AppManager.backupApp(context, app).isFailure) {
+                                        android.widget.Toast.makeText(context, "Falha no backup; desinstalação cancelada", android.widget.Toast.LENGTH_SHORT).show()
+                                        return@launch
+                                    }
+                                    AppManager.uninstallApp(context, app.packageName)
+                                }
                             },
                             modifier = Modifier.fillMaxWidth()
                         )

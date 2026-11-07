@@ -49,7 +49,8 @@ fun EsTopHeader(
     isSelectionMode: Boolean = false,
     selectedCount: Int = 0,
     totalCount: Int = 0,
-    onSelectAll: (() -> Unit)? = null
+    onSelectAll: (() -> Unit)? = null,
+    onSelectInterval: (() -> Unit)? = null
 ) {
     val scrollState = rememberScrollState()
     LaunchedEffect(activeTabId, tabs.size) {
@@ -75,6 +76,7 @@ fun EsTopHeader(
             .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (!isSelectionMode) {
         // Hamburger Menu Icon (☰) ou Cancelar Seleção (✕)
         val menuInteraction = remember { MutableInteractionSource() }
         Box(
@@ -101,50 +103,25 @@ fun EsTopHeader(
         }
 
         Spacer(modifier = Modifier.width(8.dp))
+        }
 
         if (isSelectionMode) {
-            // 1:1 Selection Header: [ count / total ] ... [ Selecionar Tudo / Desmarcar ]
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = if (totalCount > 0) "$selectedCount/$totalCount" else "$selectedCount selecionado(s)",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = primaryText,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
-
-                if (onSelectAll != null) {
-                    val allSelected = totalCount > 0 && selectedCount == totalCount
-                    val selectAllInteraction = remember { MutableInteractionSource() }
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(activePillBg)
-                            .pressable(
-                                interactionSource = selectAllInteraction,
-                                indication = SinkFeedback()
-                            )
-                            .clickable(
-                                interactionSource = selectAllInteraction,
-                                indication = null,
-                                onClick = onSelectAll
-                            )
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (allSelected) "Desmarcar" else "Selecionar tudo",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = primaryText
-                        )
-                    }
-                }
+            // 1:1 Selection Header: contagem à esquerda; Selecionar Tudo, intervalo e Cancelar à direita
+            Text(
+                text = if (totalCount > 0) "$selectedCount/$totalCount" else "$selectedCount",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = primaryText,
+                modifier = Modifier.weight(1f).padding(start = 4.dp)
+            )
+            if (onSelectAll != null) {
+                val allSelected = totalCount > 0 && selectedCount == totalCount
+                SelectionAction(if (allSelected) "Desmarcar" else "Selecionar Tudo", R.drawable.toolbar_checkall, onSelectAll)
             }
+            if (onSelectInterval != null) {
+                SelectionAction("Selecionar intervalo", R.drawable.toolbar_check_interval, onSelectInterval)
+            }
+            SelectionAction("Cancelar", R.drawable.toolbar_cancel, onMenuClick)
         } else if (tabs.isEmpty()) {
             // Fallback single Tab Pill Capsule
             val tabInteraction = remember { MutableInteractionSource() }
@@ -284,3 +261,29 @@ fun EsTopHeader(
     }
 }
 
+@Composable
+private fun SelectionAction(label: String, iconRes: Int, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(72.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Image(
+            painter = painterResource(iconRes),
+            contentDescription = label,
+            modifier = Modifier.size(24.dp),
+            colorFilter = ColorFilter.tint(EsTextPrimary)
+        )
+        Text(
+            text = label,
+            fontSize = 9.sp,
+            lineHeight = 10.sp,
+            color = EsTextSecondary,
+            maxLines = 2,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+    }
+}

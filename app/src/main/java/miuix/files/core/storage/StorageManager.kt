@@ -42,7 +42,7 @@ object StorageManager {
         val freePrimary = primaryDir.freeSpace
         volumes.add(
             StorageVolumeInfo(
-                title = "Interno",
+                title = "Armazenamento Interno",
                 path = primaryDir,
                 totalBytes = totalPrimary,
                 freeBytes = freePrimary,
@@ -61,7 +61,7 @@ object StorageManager {
                 if (root.exists() && root.canRead()) {
                     volumes.add(
                         StorageVolumeInfo(
-                            title = "Cartão SD",
+                            title = "Armazenamento Externo",
                             path = root,
                             totalBytes = root.totalSpace,
                             freeBytes = root.freeSpace,
@@ -115,7 +115,7 @@ object StorageManager {
         result
     }
 
-    private fun sortList(list: List<FileItem>, sortOption: SortOption): List<FileItem> {
+    fun sortList(list: List<FileItem>, sortOption: SortOption): List<FileItem> {
         return when (sortOption) {
             SortOption.NAME_ASC -> list.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
             SortOption.NAME_DESC -> list.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
@@ -124,6 +124,7 @@ object StorageManager {
             SortOption.SIZE_DESC -> list.sortedByDescending { it.size }
             SortOption.SIZE_ASC -> list.sortedBy { it.size }
             SortOption.TYPE_ASC -> list.sortedWith(compareBy<FileItem> { it.extension }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            SortOption.TYPE_DESC -> list.sortedWith(compareByDescending<FileItem> { it.extension }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         }
     }
 
@@ -186,7 +187,8 @@ object StorageManager {
         }
 
         if (category == FileCategory.DOWNLOADS) {
-            val downloadDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val downloadDir = context?.let(miuix.files.ui.theme.MiuiXFilesPreferences::downloadDir)
+                ?: Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             return@withContext listFiles(downloadDir).also { cachedCategories[category] = it }
         }
         if (category == FileCategory.RECYCLE_BIN) {

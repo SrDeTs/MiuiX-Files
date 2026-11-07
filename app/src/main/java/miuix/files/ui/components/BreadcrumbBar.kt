@@ -177,12 +177,13 @@ fun EsPathBar(
             }
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
-
         // 1:1 Right Pointed Gauge Tag (e.g. 21% -> opens Space Analyzer)
-        EsAnalyzerPercentageTag(
-            percentage = percentage,
-            onClick = onAnalyzerClick
-        )
+        if (miuix.files.ui.theme.rememberBoolPref(miuix.files.ui.theme.MiuiXFilesPreferences.KEY_SHOW_DISK_USAGE, true)) {
+            Spacer(modifier = Modifier.width(8.dp))
+            EsAnalyzerPercentageTag(
+                percentage = percentage,
+                onClick = onAnalyzerClick
+            )
+        }
     }
 }

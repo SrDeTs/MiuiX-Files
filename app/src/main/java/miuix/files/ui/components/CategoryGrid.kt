@@ -29,6 +29,27 @@ data class TopCircleCategory(
     val category: FileCategory
 )
 
+/** Seção da Caixa de ferramentas: título e grade de cinco colunas. */
+@Composable
+fun EsToolSection(title: String, tools: List<ToolItem>) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 10.dp,
+        insideMargin = PaddingValues(vertical = 12.dp, horizontal = 2.dp),
+        colors = CardDefaults.defaultColors(color = EsCardColor, contentColor = EsTextPrimary)
+    ) {
+        Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = EsTextPrimary, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            tools.chunked(5).forEach { row ->
+                Row(Modifier.fillMaxWidth()) {
+                    row.forEach { ToolItemCell(it, Modifier.weight(1f)) }
+                    repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
 data class ToolItem(
     val title: String,
     val iconRes: Int,
@@ -102,7 +123,7 @@ fun EsToolGrid(
     onRecycleBinClick: () -> Unit,
     onDownloadClick: () -> Unit,
     onViewPcClick: () -> Unit = {},
-    onAppManagerClick: () -> Unit,
+    onAllToolsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val toolsRow1 = listOf(
@@ -118,7 +139,7 @@ fun EsToolGrid(
         ToolItem("Reciclagem", R.drawable.es_tool_recycle, onRecycleBinClick),
         ToolItem("Downloader", R.drawable.es_tool_downloader, onDownloadClick),
         ToolItem("Ver no PC", R.drawable.es_tool_viewpc, onViewPcClick),
-        ToolItem("Todas as F...", R.drawable.es_tool_alltools, onAppManagerClick)
+        ToolItem("Todas as F...", R.drawable.es_tool_alltools, onAllToolsClick)
     )
 
     Card(
@@ -152,7 +173,7 @@ fun EsToolGrid(
 }
 
 @Composable
-private fun ToolItemCell(
+fun ToolItemCell(
     tool: ToolItem,
     modifier: Modifier = Modifier
 ) {

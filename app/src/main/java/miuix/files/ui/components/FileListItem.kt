@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -43,7 +44,9 @@ fun FileListItem(
     modifier: Modifier = Modifier,
     isBeingDragged: Boolean = false,
     isDropTarget: Boolean = false,
-    onBoundsChanged: ((Rect) -> Unit)? = null
+    onBoundsChanged: ((Rect) -> Unit)? = null,
+    iconSize: Dp = 38.dp,
+    showDetails: Boolean = true
 ) {
     val context = LocalContext.current
     val folderBadgeIcon: Int? = if (item.isDirectory) getEsFolderBadgeRes(item.name) else null
@@ -103,20 +106,20 @@ fun FileListItem(
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Real ES File Explorer Icon or Media Thumbnail
-        Box(modifier = Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.size(iconSize), contentAlignment = Alignment.Center) {
             if (isMediaFile(item.file)) {
                 FileThumbnail(
                     file = item.file,
                     fallbackRes = iconRes,
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(iconSize)
                         .clip(RoundedCornerShape(4.dp))
                 )
             } else {
                 Image(
                     painter = painterResource(iconRes),
                     contentDescription = null,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(iconSize)
                 )
             }
             if (item.isDirectory && folderBadgeIcon != null) {
@@ -154,22 +157,24 @@ fun FileListItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
-            val subtitle = if (item.isDirectory) {
-                val count = remember(item.path, item.lastModified) {
-                    item.file.list()?.size ?: 0
+            if (showDetails) {
+                Spacer(modifier = Modifier.height(2.dp))
+                val subtitle = if (item.isDirectory) {
+                    val count = remember(item.path, item.lastModified) {
+                        item.file.list()?.size ?: 0
+                    }
+                    "$count itens | ${StorageManager.formatDate(item.lastModified)}"
+                } else {
+                    "${StorageManager.formatFileSize(item.size)} | ${StorageManager.formatDate(item.lastModified)}"
                 }
-                "$count itens | ${StorageManager.formatDate(item.lastModified)}"
-            } else {
-                "${StorageManager.formatFileSize(item.size)} | ${StorageManager.formatDate(item.lastModified)}"
+                Text(
+                    text = subtitle,
+                    fontSize = 11.sp,
+                    color = EsTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Text(
-                text = subtitle,
-                fontSize = 11.sp,
-                color = EsTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
 
         // 1:1 ES circular selection badge (bottom-right of icon or right of row)

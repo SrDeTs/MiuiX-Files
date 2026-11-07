@@ -1,5 +1,7 @@
 package miuix.files.ui.screens
 
+import miuix.files.ui.theme.MiuiXFilesPreferences
+import miuix.files.ui.theme.rememberBoolPref
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.Image
@@ -106,6 +108,8 @@ fun HomeScreen(
     onViewPc: () -> Unit = {},
     onAnalyzer: () -> Unit = {},
     onMenuClick: () -> Unit = {},
+    onWindows: () -> Unit = {},
+    onAllTools: () -> Unit = {},
     tabs: List<EsWindowTab> = emptyList(),
     activeTabId: String = "home",
     onTabSelect: (EsWindowTab) -> Unit = {},
@@ -119,8 +123,13 @@ fun HomeScreen(
     var volumes by remember { mutableStateOf(StorageManager.getCachedVolumes() ?: StorageManager.getStorageVolumes(context)) }
     var recentFiles by remember { mutableStateOf(StorageManager.getCachedRecents() ?: emptyList()) }
     var showRecent by remember { mutableStateOf(prefs.getBoolean(miuix.files.ui.theme.MiuiXFilesPreferences.KEY_SHOW_RECENTS_HOME, true)) }
+    val showCategories = rememberBoolPref(MiuiXFilesPreferences.KEY_HOME_SHOW_CATEGORIES, true)
+    val showStorage = rememberBoolPref(MiuiXFilesPreferences.KEY_HOME_SHOW_STORAGE, true)
+    val showAnalyzer = rememberBoolPref(MiuiXFilesPreferences.KEY_HOME_SHOW_ANALYZER, true)
+    val showTools = rememberBoolPref(MiuiXFilesPreferences.KEY_HOME_SHOW_TOOLS, true)
+    val showRecentsCard = rememberBoolPref(MiuiXFilesPreferences.KEY_HOME_SHOW_RECENTS_CARD, true)
     var showNew by remember { mutableStateOf(false) }
-    var showWindows by remember { mutableStateOf(false) }
+    val favorites = remember { MiuiXFilesPreferences.getFavorites(context) }
     var newName by remember { mutableStateOf("") }
     val groups = remember(recentFiles) { groupRecents(recentFiles) }
 
@@ -160,14 +169,14 @@ fun HomeScreen(
                 contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item { EsTopCategoryRow(onCategoryClick = onNavigateCategory) }
-                item {
+                if (showCategories) item { EsTopCategoryRow(onCategoryClick = onNavigateCategory) }
+                if (showStorage) item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         volumes.getOrNull(0)?.let { v -> EsStorageCard(v, { onNavigateDir(v.path) }, Modifier.weight(1f), Color(0xFF2F7DF6)) }
                         volumes.getOrNull(1)?.let { v -> EsStorageCard(v, { onNavigateDir(v.path) }, Modifier.weight(1f), Color(0xFF3FE0F0)) }
                     }
                 }
-                item {
+                if (showAnalyzer) item {
                     Card(
                         Modifier.fillMaxWidth(), cornerRadius = 10.dp,
                         insideMargin = PaddingValues(horizontal = 10.dp, vertical = 13.dp),
@@ -185,7 +194,7 @@ fun HomeScreen(
                         }
                     }
                 }
-                item {
+                if (showTools) item {
                     EsToolGrid(
                         onCleanerClick = onNavigateCleaner,
                         onCloudClick = onCloud,
@@ -196,11 +205,11 @@ fun HomeScreen(
                         onRecycleBinClick = { onNavigateCategory(FileCategory.RECYCLE_BIN) },
                         onDownloadClick = { onNavigateCategory(FileCategory.DOWNLOADS) },
                         onViewPcClick = onViewPc,
-                        onAppManagerClick = onNavigateAppManager
+                        onAllToolsClick = onAllTools
                     )
                 }
                 // Arquivado Recentemente: tudo dentro de um único card, como no ES
-                item {
+                if (showRecentsCard) item {
                     Card(
                         Modifier.fillMaxWidth(), cornerRadius = 10.dp,
                         insideMargin = PaddingValues(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 6.dp),
@@ -230,8 +239,33 @@ fun HomeScreen(
                                     if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(EsDividerColor))
                                     RecentGroupBlock(g, onOpenFile, onNavigateDir)
                                 }
+                                if (groups.isNotEmpty()) SeeAllFooter(onHistory)
                             }
                         }
+                    }
+                }
+                if (favorites.isNotEmpty()) item {
+                    Card(
+                        Modifier.fillMaxWidth(), cornerRadius = 10.dp,
+                        insideMargin = PaddingValues(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 6.dp),
+                        colors = CardDefaults.defaultColors(color = EsCardColor, contentColor = EsTextPrimary)
+                    ) {
+                        Text("Favoritos", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = EsTextPrimary)
+                        Spacer(Modifier.height(8.dp))
+                        favorites.take(3).forEach { fav ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { if (fav.isDirectory) onNavigateDir(fav) else onOpenFile(fav) }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Image(painterResource(if (fav.isDirectory) R.drawable.format_folder else R.drawable.format_document), null, Modifier.size(32.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text(fav.name, fontSize = 13.sp, color = EsTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        SeeAllFooter(onMenuClick)
                     }
                 }
             }
@@ -239,7 +273,7 @@ fun HomeScreen(
                 onNewClick = { newName = ""; showNew = true },
                 onSearchClick = onSearch,
                 onRefreshClick = { reload(force = true) },
-                onWindowsClick = { showWindows = true },
+                onWindowsClick = onWindows,
                 onHistoryClick = onHistory
             )
         }
@@ -263,60 +297,17 @@ fun HomeScreen(
             onDismiss = { showNew = false }
         )
     }
-    if (showWindows) {
-        OverlayDialog(show = showWindows, title = "Janelas (${tabs.size})", onDismissRequest = { showWindows = false }) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                tabs.forEach { tab ->
-                    val active = tab.id == activeTabId
-                        val activeBg = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary.copy(alpha = 0.22f)
-                        val inactiveBg = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surfaceContainerHighest
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) activeBg else inactiveBg)
-                                .clickable {
-                                    showWindows = false
-                                    onTabSelect(tab)
-                                }
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Image(
-                                painterResource(tab.iconRes),
-                                null,
-                                Modifier.size(18.dp),
-                                colorFilter = if (tab.tintIcon) ColorFilter.tint(EsTextPrimary) else null
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(tab.title, fontSize = 14.sp, color = EsTextPrimary, modifier = Modifier.weight(1f))
-                            if (tabs.size > 1) {
-                                Text(
-                                    "✕",
-                                    fontSize = 14.sp,
-                                    color = Color(0xFFFF6B6B),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable { onTabClose(tab) }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                }
-                if (onAddTab != null) {
-                    TextButton(
-                        text = "+ Nova Janela (Local)",
-                        onClick = {
-                            showWindows = false
-                            onAddTab()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                TextButton(text = "Fechar", onClick = { showWindows = false }, modifier = Modifier.fillMaxWidth())
-            }
-        }
-    }
+}
+
+@Composable
+private fun SeeAllFooter(onClick: () -> Unit) {
+    Text(
+        "Ver tudo >",
+        fontSize = 13.sp,
+        color = EsTextSecondary,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp)
+    )
 }
 
 @Composable
@@ -370,6 +361,10 @@ fun EsDrawer(
     onAnalyzer: () -> Unit,
     onApps: () -> Unit,
     onSettings: () -> Unit,
+    onNetwork: () -> Unit = {},
+    onViewPc: () -> Unit = {},
+    onSender: () -> Unit = {},
+    onTextEditor: () -> Unit = {},
     onOpenFavorite: (File) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -378,6 +373,7 @@ fun EsDrawer(
     val showLocalSection = remember { prefs.getBoolean(miuix.files.ui.theme.MiuiXFilesPreferences.KEY_DRAWER_SHOW_LOCAL, false) }
     val showLibrarySection = remember { prefs.getBoolean(miuix.files.ui.theme.MiuiXFilesPreferences.KEY_DRAWER_SHOW_LIBRARY, false) }
     val showToolsSection = remember { prefs.getBoolean(miuix.files.ui.theme.MiuiXFilesPreferences.KEY_DRAWER_SHOW_TOOLS, false) }
+    val showDeviceRoot = remember { prefs.getBoolean(miuix.files.ui.theme.MiuiXFilesPreferences.KEY_ROOT_EXPLORER, false) }
 
     Column(Modifier.fillMaxHeight().fillMaxWidth(0.8f).background(EsBgColor).statusBarsPadding()) {
         LazyColumn(Modifier.weight(1f)) {
@@ -385,7 +381,7 @@ fun EsDrawer(
                 item { DrawerSection("Local") }
                 item { DrawerItem(R.drawable.icon_home_tab_home, "Página Inicial", onHome) }
                 item { DrawerItem(R.drawable.toolbar_local, "Interno", onLocal) }
-                item { DrawerItem(R.drawable.toolbar_root, "Dispositivo ( / )", onRoot) }
+                if (showDeviceRoot) item { DrawerItem(R.drawable.toolbar_root, "Dispositivo ( / )", onRoot) }
             }
 
             item { DrawerSection("Favoritos") }
@@ -455,6 +451,10 @@ fun EsDrawer(
                 item { DrawerItem(R.drawable.toolbar_clean, "Cleaner", onCleaner) }
                 item { DrawerItem(R.drawable.toolbar_analyer, "Analis. de espaço", onAnalyzer) }
                 item { DrawerItem(R.drawable.toolbar_app, "Gerenciador de APPs", onApps) }
+                item { DrawerItem(R.drawable.toolbar_sender, "Transferir", onSender) }
+                item { DrawerItem(R.drawable.toolbar_remoteplay, "Ver no PC", onViewPc) }
+                item { DrawerItem(R.drawable.toolbar_edit, "Editor de texto", onTextEditor) }
+                item { DrawerItem(R.drawable.toolbar_windows, "Rede", onNetwork) }
             }
         }
         Box(

@@ -19,6 +19,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import miuix.files.R
+import miuix.files.ui.theme.MiuiXFilesPreferences
+import miuix.files.ui.theme.rememberBoolPref
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.utils.SinkFeedback
 import top.yukonga.miuix.kmp.utils.pressable
@@ -72,12 +74,14 @@ fun EsBottomBar(
                 onClick = onRefreshClick,
                 modifier = Modifier.weight(1f)
             )
-            EsBottomBarItem(
-                title = "Janelas",
-                iconRes = R.drawable.toolbar_windows,
-                onClick = onWindowsClick,
-                modifier = Modifier.weight(1f)
-            )
+            if (rememberBoolPref(MiuiXFilesPreferences.KEY_SHOW_WINDOWS_BUTTON, true)) {
+                EsBottomBarItem(
+                    title = "Janelas",
+                    iconRes = R.drawable.toolbar_windows,
+                    onClick = onWindowsClick,
+                    modifier = Modifier.weight(1f)
+                )
+            }
             EsBottomBarItem(
                 title = "Histórico",
                 iconRes = R.drawable.toolbar_history,
@@ -118,13 +122,15 @@ private fun EsBottomBarItem(
             modifier = Modifier.size(23.dp),
             colorFilter = ColorFilter.tint(EsTextPrimary.copy(alpha = 0.88f))
         )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = title,
-            fontSize = 10.5.sp,
-            color = EsTextSecondary,
-            fontWeight = FontWeight.Normal,
-            textAlign = TextAlign.Center
-        )
+        if (rememberBoolPref(MiuiXFilesPreferences.KEY_TOOLBAR_SHOW_NAME, true)) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = title,
+                fontSize = 10.5.sp,
+                color = EsTextSecondary,
+                fontWeight = FontWeight.Normal,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }

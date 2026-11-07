@@ -66,10 +66,11 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.utils.SinkFeedback
 import top.yukonga.miuix.kmp.utils.pressable
+import miuix.files.core.net.PcHttpServer
+import miuix.files.core.net.localIpv4Address
+import miuix.files.ui.theme.MiuiXFilesPreferences
+import androidx.compose.ui.focus.focusRequester
 import java.io.File
-import java.net.Inet4Address
-import java.net.NetworkInterface
-import java.net.ServerSocket
 
 /** Procurar: busca rápida por nome via MediaStore + diretórios principais. */
 @Composable
@@ -81,7 +82,11 @@ fun SearchScreen(onBack: () -> Unit, onOpen: (FileItem) -> Unit) {
     BackHandler(onBack = onBack)
 
     LaunchedEffect(query) {
-        if (query.length < 2) { results = emptyList(); return@LaunchedEffect }
+        if (query.length < 2) {
+            results = emptyList()
+            searching = false
+            return@LaunchedEffect
+        }
         delay(120)
         searching = true
         val q = query.trim().lowercase()
@@ -124,27 +129,28 @@ fun SearchScreen(onBack: () -> Unit, onOpen: (FileItem) -> Unit) {
         searching = false
     }
 
-    EsSubScreen("Procurar", onBack) {
-        TextField(
-            value = query, onValueChange = { query = it }, label = "Digite o nome do arquivo",
-            modifier = Modifier.fillMaxWidth().padding(12.dp)
-        )
-        if (searching) Text("Procurando...", color = Color(0xFFA0A3A6), fontSize = 13.sp, modifier = Modifier.padding(16.dp))
-        else if (query.length >= 2 && results.isEmpty()) Text("Nenhum resultado", color = Color(0xFFA0A3A6), fontSize = 13.sp, modifier = Modifier.padding(16.dp))
-        FileRows(results, onOpen)
-    }
-}
+    val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
-/** Histórico: arquivos modificados recentemente. */
-@Composable
-fun HistoryScreen(onBack: () -> Unit, onOpen: (FileItem) -> Unit) {
-    val context = LocalContext.current
-    var files by remember { mutableStateOf(StorageManager.getCachedRecents()) }
-    BackHandler(onBack = onBack)
-    LaunchedEffect(Unit) { files = StorageManager.getRecentFiles(limit = 200, context = context) }
-    EsSubScreen("Histórico", onBack) {
-        if (files == null) Text("Carregando...", color = Color(0xFFA0A3A6), fontSize = 13.sp, modifier = Modifier.padding(16.dp))
-        FileRows(files.orEmpty(), onOpen)
+    Column(Modifier.fillMaxSize().background(EsBgColor).imePadding()) {
+        // Barra de busca no lugar do cabeçalho, como no original
+        Row(
+            Modifier.fillMaxWidth().background(EsTopColor).statusBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
+                Image(painterResource(R.drawable.toolbar_return), "Voltar", Modifier.size(24.dp), colorFilter = ColorFilter.tint(EsTextPrimary))
+            }
+            Spacer(Modifier.width(8.dp))
+            TextField(
+                value = query, onValueChange = { query = it }, label = "Digite o nome do arquivo",
+                useLabelAsPlaceholder = true, singleLine = true,
+                modifier = Modifier.weight(1f).focusRequester(focusRequester)
+            )
+        }
+        if (searching) Text("Procurando...", color = EsTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+        else if (query.length >= 2 && results.isEmpty()) Text("Nenhum resultado", color = EsTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+        FileRows(results, onOpen)
     }
 }
 
@@ -170,19 +176,35 @@ private fun ColumnScope.FileRows(list: List<FileItem>, onOpen: (FileItem) -> Uni
     }
 }
 
+/** Cabeçalho único das telas internas: voltar, título e ações à direita. */
 @Composable
-fun EsSubScreen(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().background(EsBgColor)) {
-        Row(
-            Modifier.fillMaxWidth().background(EsTopColor).statusBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
-                Image(painterResource(R.drawable.toolbar_return), null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(EsTextPrimary))
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = EsTextPrimary)
+fun EsSubHeader(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().background(EsTopColor).statusBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
+            Image(painterResource(R.drawable.toolbar_return), "Voltar", Modifier.size(24.dp), colorFilter = ColorFilter.tint(EsTextPrimary))
         }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = EsTextPrimary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+        )
+        actions()
+    }
+}
+
+@Composable
+fun EsSubScreen(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    actions: @Composable RowScope.() -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(modifier.fillMaxSize().background(EsBgColor)) {
+        EsSubHeader(title, onBack, actions)
         Column(Modifier.weight(1f).navigationBarsPadding(), content = content)
     }
 }
@@ -199,22 +221,73 @@ fun TextEditorScreen(initialFile: File?, onBack: () -> Unit) {
     }
     var fileName by remember { mutableStateOf(targetFile.name) }
     var text by remember { mutableStateOf("") }
+    var savedText by remember { mutableStateOf("") }
     var loaded by remember { mutableStateOf(false) }
+    var showUnsaved by remember { mutableStateOf(false) }
 
-    BackHandler(onBack = onBack)
+    val requestBack: () -> Unit = { if (text != savedText) showUnsaved = true else onBack() }
+    BackHandler(onBack = requestBack)
 
     LaunchedEffect(initialFile) {
         if (initialFile != null && initialFile.exists() && initialFile.isFile) {
             text = withContext(Dispatchers.IO) {
                 runCatching { initialFile.readText() }.getOrDefault("")
             }
+            savedText = text
         }
         loaded = true
     }
 
+    suspend fun save(): Boolean {
+        val dest = if (initialFile != null) File(initialFile.parentFile, fileName.trim())
+        else File(Environment.getExternalStorageDirectory(), fileName.trim())
+        val content = text
+        val ok = withContext(Dispatchers.IO) {
+            runCatching { dest.writeText(content); true }.getOrDefault(false)
+        }
+        if (ok) {
+            targetFile = dest
+            savedText = content
+            StorageManager.invalidateCaches()
+            Toast.makeText(context, "Salvo em ${dest.absolutePath}", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "Erro ao salvar arquivo", Toast.LENGTH_SHORT).show()
+        }
+        return ok
+    }
+
     val lineCount = remember(text) { if (text.isEmpty()) 1 else text.count { it == '\n' } + 1 }
 
-    EsSubScreen("ES Note Editor", onBack) {
+    if (showUnsaved) {
+        OverlayDialog(
+            show = true,
+            title = "Alterações não salvas",
+            summary = "Salvar \"$fileName\" antes de sair?",
+            onDismissRequest = { showUnsaved = false }
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(
+                    text = "Descartar",
+                    onClick = {
+                        showUnsaved = false
+                        onBack()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    text = "Salvar",
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    onClick = {
+                        showUnsaved = false
+                        scope.launch { if (save()) onBack() }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+
+    EsSubScreen("ES Note Editor", requestBack) {
         Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextField(
@@ -223,22 +296,7 @@ fun TextEditorScreen(initialFile: File?, onBack: () -> Unit) {
                     label = "Arquivo",
                     modifier = Modifier.weight(1f)
                 )
-                Button(onClick = {
-                    scope.launch {
-                        val dest = if (initialFile != null) File(initialFile.parentFile, fileName.trim())
-                        else File(Environment.getExternalStorageDirectory(), fileName.trim())
-                        val ok = withContext(Dispatchers.IO) {
-                            runCatching { dest.writeText(text); true }.getOrDefault(false)
-                        }
-                        if (ok) {
-                            targetFile = dest
-                            StorageManager.invalidateCaches()
-                            Toast.makeText(context, "Salvo em ${dest.absolutePath}", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(context, "Erro ao salvar arquivo", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }) {
+                Button(onClick = { scope.launch { save() } }) {
                     Text("Salvar")
                 }
             }
@@ -332,6 +390,23 @@ fun ImageViewerScreen(file: File, onBack: () -> Unit) {
     var rotationMap by remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
     var resolutionMap by remember { mutableStateOf<Map<String, Pair<Int, Int>>>(emptyMap()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    fun deleteCurrent(recycle: Boolean) {
+        val target = currentFile
+        scope.launch {
+            if (recycle) {
+                FileOperations.moveToRecycle(listOf(target))
+            } else {
+                FileOperations.deleteFiles(listOf(target))
+            }
+            val updated = siblingImages.filter { it.absolutePath != target.absolutePath }
+            if (updated.isEmpty()) {
+                onBack()
+            } else {
+                siblingImages = updated
+            }
+        }
+    }
     var showPropsDialog by remember { mutableStateOf(false) }
 
     val currentRotation = rotationMap[currentFile.absolutePath] ?: 0f
@@ -592,7 +667,11 @@ fun ImageViewerScreen(file: File, onBack: () -> Unit) {
                         iconRes = R.drawable.toolbar_delete,
                         modifier = Modifier.weight(1f)
                     ) {
-                        showDeleteConfirm = true
+                        if (MiuiXFilesPreferences.prefs(context).getBoolean(MiuiXFilesPreferences.KEY_CONFIRM_BEFORE_DELETE, true)) {
+                            showDeleteConfirm = true
+                        } else {
+                            deleteCurrent(MiuiXFilesPreferences.prefs(context).getBoolean(MiuiXFilesPreferences.KEY_USE_RECYCLE_BIN, true))
+                        }
                     }
                     ImageViewerBottomAction(
                         title = "Propriedades",
@@ -664,22 +743,8 @@ fun ImageViewerScreen(file: File, onBack: () -> Unit) {
                             textColor = Color.White
                         ),
                         onClick = {
-                            val target = currentFile
-                            val recycle = moveToRecycle
                             showDeleteConfirm = false
-                            scope.launch {
-                                if (recycle) {
-                                    FileOperations.moveToRecycle(listOf(target))
-                                } else {
-                                    FileOperations.deleteFiles(listOf(target))
-                                }
-                                val updated = siblingImages.filter { it.absolutePath != target.absolutePath }
-                                if (updated.isEmpty()) {
-                                    onBack()
-                                } else {
-                                    siblingImages = updated
-                                }
-                            }
+                            deleteCurrent(moveToRecycle)
                         },
                         modifier = Modifier.weight(1f)
                     )
@@ -784,7 +849,7 @@ fun ZipViewerScreen(zipFile: File, onBack: () -> Unit, onNavigateDir: (File) -> 
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("${entries.size} itens no arquivo", fontSize = 13.sp, color = Color(0xFFA0A3A6))
+            Text("${entries.size} itens no arquivo", fontSize = 13.sp, color = EsTextSecondary)
             Button(
                 enabled = !extracting,
                 onClick = {
@@ -806,7 +871,7 @@ fun ZipViewerScreen(zipFile: File, onBack: () -> Unit, onNavigateDir: (File) -> 
             }
         }
         if (loading) {
-            Text("Lendo arquivo compactado...", color = Color(0xFFA0A3A6), fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+            Text("Lendo arquivo compactado...", color = EsTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
         } else {
             LazyColumn(Modifier.weight(1f)) {
                 items(entries, key = { it.first }) { (name, size) ->
@@ -940,96 +1005,47 @@ fun AudioPlayerScreen(file: File, onBack: () -> Unit) {
     }
 }
 
-private fun getLocalIpAddress(): String {
-    runCatching {
-        val interfaces = NetworkInterface.getNetworkInterfaces()
-        while (interfaces.hasMoreElements()) {
-            val intf = interfaces.nextElement()
-            val addrs = intf.inetAddresses
-            while (addrs.hasMoreElements()) {
-                val addr = addrs.nextElement()
-                if (!addr.isLoopbackAddress && addr is Inet4Address) {
-                    return addr.hostAddress ?: "127.0.0.1"
-                }
-            }
-        }
-    }
-    return "127.0.0.1"
-}
-
 /** Ver no PC: servidor HTTP local real para navegar e baixar arquivos do celular pelo navegador do PC. */
 @Composable
 fun ViewOnPcScreen(onBack: () -> Unit) {
-    var running by remember { mutableStateOf(false) }
-    var serverSocket by remember { mutableStateOf<ServerSocket?>(null) }
-    val ip = remember { getLocalIpAddress() }
-    val port = 8080
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-
-    BackHandler {
-        runCatching { serverSocket?.close() }
-        onBack()
+    val prefs = remember(context) { MiuiXFilesPreferences.prefs(context) }
+    val port = remember(prefs) { prefs.getInt(MiuiXFilesPreferences.KEY_PC_PORT, MiuiXFilesPreferences.DEFAULT_PC_PORT) }
+    val passwordRequired = remember(prefs) {
+        prefs.getBoolean(MiuiXFilesPreferences.KEY_NET_LOCK, false) && MiuiXFilesPreferences.hasPassword(context)
     }
+    val ip = remember { localIpv4Address() }
+    var running by remember { mutableStateOf(false) }
+    var server by remember { mutableStateOf<PcHttpServer?>(null) }
+
+    BackHandler(onBack = onBack)
     DisposableEffect(Unit) {
-        onDispose { runCatching { serverSocket?.close() } }
+        onDispose { server?.close() }
     }
 
     fun startServer() {
+        val instance = PcHttpServer(
+            root = MiuiXFilesPreferences.pcServerRoot(context),
+            port = port,
+            checkPassword = if (passwordRequired) { pw -> MiuiXFilesPreferences.checkPassword(context, pw) } else null
+        )
+        server = instance
         running = true
         scope.launch(Dispatchers.IO) {
-            runCatching {
-                val ss = ServerSocket(port)
-                serverSocket = ss
-                val root = Environment.getExternalStorageDirectory()
-                while (!ss.isClosed) {
-                    val client = ss.accept()
-                    launch(Dispatchers.IO) {
-                        runCatching {
-                            val reader = client.getInputStream().bufferedReader()
-                            val requestLine = reader.readLine() ?: ""
-                            val rawPath = requestLine.split(" ").getOrNull(1)?.let { java.net.URLDecoder.decode(it, "UTF-8") } ?: "/"
-                            val target = if (rawPath == "/" || rawPath.isEmpty()) root else File(root, rawPath.removePrefix("/"))
-                            val out = client.getOutputStream()
-                            if (target.isDirectory) {
-                                val items = target.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })).orEmpty()
-                                val html = buildString {
-                                    append("<!DOCTYPE html><html><head><meta charset='utf-8'><title>MiuiX Files - Ver no PC</title>")
-                                    append("<style>body{background:#292C2E;color:#fff;font-family:sans-serif;padding:24px}a{color:#3FE0F0;text-decoration:none}li{padding:6px 0;border-bottom:1px solid #383C42}</style></head><body>")
-                                    append("<h2>📁 ${target.absolutePath}</h2><ul>")
-                                    if (target != root) {
-                                        val parentRel = target.parentFile?.absolutePath?.removePrefix(root.absolutePath) ?: "/"
-                                        append("<li><a href='${if (parentRel.isEmpty()) "/" else parentRel}'>⬅ .. (Pasta anterior)</a></li>")
-                                    }
-                                    for (f in items) {
-                                        val rel = f.absolutePath.removePrefix(root.absolutePath)
-                                        val icon = if (f.isDirectory) "📁" else "📄"
-                                        append("<li>$icon <a href='$rel'>${f.name}</a> (${if (f.isDirectory) "Pasta" else StorageManager.formatFileSize(f.length())})</li>")
-                                    }
-                                    append("</ul></body></html>")
-                                }
-                                val bytes = html.toByteArray()
-                                out.write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\n\r\n".toByteArray())
-                                out.write(bytes)
-                            } else if (target.isFile && target.exists()) {
-                                out.write("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"${target.name}\"\r\nContent-Length: ${target.length()}\r\n\r\n".toByteArray())
-                                target.inputStream().use { it.copyTo(out) }
-                            } else {
-                                out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nNot Found".toByteArray())
-                            }
-                            out.flush()
-                            client.close()
-                        }
-                    }
+            val failure = runCatching { instance.run(this) }.exceptionOrNull()
+            withContext(Dispatchers.Main) {
+                if (failure is java.net.BindException) {
+                    Toast.makeText(context, "Porta $port indisponível", Toast.LENGTH_SHORT).show()
                 }
-            }.onFailure {
-                running = false
+                if (server === instance) running = false
             }
         }
     }
 
     fun stopServer() {
-        runCatching { serverSocket?.close() }
-        serverSocket = null
+        server?.close()
+        server = null
         running = false
     }
 
@@ -1054,7 +1070,8 @@ fun ViewOnPcScreen(onBack: () -> Unit) {
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        if (running) "Abra no navegador do PC:\nhttp://$ip:$port"
+                        if (running) "Abra no navegador do PC:\nhttp://$ip:$port" +
+                            (if (passwordRequired) "\nUse a senha do aplicativo" else "")
                         else "Toque em Iniciar para acessar seus arquivos do celular no navegador do computador.",
                         fontSize = 13.sp, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary
                     )
@@ -1064,59 +1081,6 @@ fun ViewOnPcScreen(onBack: () -> Unit) {
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(if (running) "Parar Servidor" else "Iniciar Servidor")
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** Rede / Unidade de Nuvem: exibe conexões de rede local (LAN/SMB/FTP/WebDAV) e status do Wi-Fi. */
-@Composable
-fun NetworkScreen(title: String, onBack: () -> Unit, onOpenPcServer: () -> Unit) {
-    val ip = remember { getLocalIpAddress() }
-    val interfaces = remember {
-        runCatching {
-            NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
-        }.getOrDefault(emptyList())
-    }
-    BackHandler(onBack = onBack)
-
-    EsSubScreen(title, onBack) {
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            item {
-                Card(
-                    Modifier.fillMaxWidth(),
-                    cornerRadius = 10.dp,
-                    insideMargin = PaddingValues(16.dp),
-                    colors = CardDefaults.defaultColors(color = EsCardColor, contentColor = EsTextPrimary)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Status da Rede Local", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = EsTextPrimary)
-                        Text("Endereço IPv4: $ip", fontSize = 13.sp, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary)
-                        Text("Interfaces ativas: ${interfaces.joinToString { it.displayName }.ifEmpty { "Wi-Fi / Dados" }}", fontSize = 12.sp, color = EsTextSecondary)
-                    }
-                }
-            }
-            item {
-                Card(
-                    Modifier.fillMaxWidth(),
-                    cornerRadius = 10.dp,
-                    insideMargin = PaddingValues(16.dp),
-                    colors = CardDefaults.defaultColors(color = EsCardColor, contentColor = EsTextPrimary),
-                    onClick = onOpenPcServer
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(painterResource(R.drawable.es_tool_viewpc), null, Modifier.size(36.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Servidor Remoto (Ver no PC)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = EsTextPrimary)
-                            Text("Compartilhar arquivos via HTTP na porta 8080", fontSize = 12.sp, color = EsTextSecondary)
-                        }
                     }
                 }
             }
@@ -1135,7 +1099,7 @@ fun SenderScreen(onBack: () -> Unit) {
     EsSubScreen("Remetente (Enviar Arquivos)", onBack) {
         Text(
             "Toque em um arquivo para enviar via Bluetooth, Wi-Fi Direct ou Apps:",
-            fontSize = 12.5.sp, color = Color(0xFFA0A3A6),
+            fontSize = 12.5.sp, color = EsTextSecondary,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
         )
         FileRows(files) { item ->
