@@ -111,6 +111,7 @@ fun ExplorerScreen(
     var zipArchiveName by remember { mutableStateOf("") }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
+    var searchCategory by remember { mutableStateOf(miuix.files.ui.components.EsSearchCategory.ALL) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showViewMenu by remember { mutableStateOf(false) }
     var showSelectionMoreDialog by remember { mutableStateOf(false) }
@@ -171,7 +172,10 @@ fun ExplorerScreen(
     }
 
     BackHandler {
-        if (isSelectionMode) {
+        if (showSearchBar) {
+            showSearchBar = false
+            searchQuery = ""
+        } else if (isSelectionMode) {
             selectedPaths = emptySet()
         } else {
             val parent = currentDir.parentFile
@@ -183,9 +187,21 @@ fun ExplorerScreen(
         }
     }
 
-    val displayFiles = remember(files, searchQuery, currentDir, currentSort, foldersFirst, pinMediaFolders) {
-        val base = if (searchQuery.isBlank()) files
-        else files.filter { it.name.contains(searchQuery, ignoreCase = true) }
+    val displayFiles = remember(files, searchQuery, searchCategory, currentDir, currentSort, foldersFirst, pinMediaFolders) {
+        val base = if (searchQuery.isBlank() && searchCategory == miuix.files.ui.components.EsSearchCategory.ALL) files
+        else files.filter { item ->
+            val matchesQuery = searchQuery.isBlank() || item.name.contains(searchQuery, ignoreCase = true)
+            val ext = item.extension.lowercase()
+            val matchesCategory = when (searchCategory) {
+                miuix.files.ui.components.EsSearchCategory.ALL -> true
+                miuix.files.ui.components.EsSearchCategory.IMAGES -> ext in setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic")
+                miuix.files.ui.components.EsSearchCategory.AUDIO -> ext in setOf("mp3", "wav", "flac", "aac", "ogg", "m4a", "opus")
+                miuix.files.ui.components.EsSearchCategory.VIDEOS -> ext in setOf("mp4", "mkv", "avi", "mov", "webm", "3gp")
+                miuix.files.ui.components.EsSearchCategory.APPS -> ext in setOf("apk", "apks", "xapk")
+                miuix.files.ui.components.EsSearchCategory.DOCUMENTS -> ext in setOf("pdf", "txt", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "epub", "md")
+            }
+            matchesQuery && matchesCategory
+        }
 
         val ordered = if (foldersFirst) base else StorageManager.sortList(base, currentSort)
         if (pinMediaFolders && currentSort == SortOption.NAME_ASC && (currentDir.name == "0" || currentDir.absolutePath == "/sdcard")) {
@@ -381,36 +397,54 @@ fun ExplorerScreen(
                 }
             }
             if (!isDraggingItems) {
-                EsTopHeader(
-                    tabTitle = if (isSelectionMode) "${selectedPaths.size} selecionados" else "Local",
-                    onMenuClick = {
-                        if (isSelectionMode) selectedPaths = emptySet()
-                        else onMenuClick()
-                    },
-                    onTabCloseClick = onNavigateBack,
-                    menuIconRes = if (isSelectionMode) R.drawable.toolbar_cancel else R.drawable.toolbar_menu,
-                    tabs = displayTabs,
-                    activeTabId = activeTabId,
-                    onTabSelect = onTabSelect,
-                    onTabClose = onTabClose,
-                    onAddTab = onAddTab,
-                    isSelectionMode = isSelectionMode,
-                    selectedCount = selectedPaths.size,
-                    totalCount = displayFiles.size,
-                    onSelectAll = {
-                        selectedPaths = if (selectedPaths.size == displayFiles.size && displayFiles.isNotEmpty()) {
-                            emptySet()
-                        } else {
-                            displayFiles.map { it.path }.toSet()
+                if (showSearchBar) {
+                    miuix.files.ui.components.EsSearchTopHeader(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        selectedCategory = searchCategory,
+                        onCategorySelect = { searchCategory = it },
+                        onSubmitSearch = {},
+                        onWebSearch = {
+                            if (searchQuery.isNotBlank()) {
+                                runCatching {
+                                    val uri = android.net.Uri.parse("https://www.google.com/search?q=" + android.net.Uri.encode(searchQuery))
+                                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
+                                }
+                            }
                         }
-                    },
-                    onSelectInterval = {
-                        val indices = displayFiles.indices.filter { selectedPaths.contains(displayFiles[it].path) }
-                        if (indices.isNotEmpty()) {
-                            selectedPaths = displayFiles.subList(indices.first(), indices.last() + 1).map { it.path }.toSet()
+                    )
+                } else {
+                    EsTopHeader(
+                        tabTitle = if (isSelectionMode) "${selectedPaths.size} selecionados" else "Local",
+                        onMenuClick = {
+                            if (isSelectionMode) selectedPaths = emptySet()
+                            else onMenuClick()
+                        },
+                        onTabCloseClick = onNavigateBack,
+                        menuIconRes = if (isSelectionMode) R.drawable.toolbar_cancel else R.drawable.toolbar_menu,
+                        tabs = displayTabs,
+                        activeTabId = activeTabId,
+                        onTabSelect = onTabSelect,
+                        onTabClose = onTabClose,
+                        onAddTab = onAddTab,
+                        isSelectionMode = isSelectionMode,
+                        selectedCount = selectedPaths.size,
+                        totalCount = displayFiles.size,
+                        onSelectAll = {
+                            selectedPaths = if (selectedPaths.size == displayFiles.size && displayFiles.isNotEmpty()) {
+                                emptySet()
+                            } else {
+                                displayFiles.map { it.path }.toSet()
+                            }
+                        },
+                        onSelectInterval = {
+                            val indices = displayFiles.indices.filter { selectedPaths.contains(displayFiles[it].path) }
+                            if (indices.isNotEmpty()) {
+                                selectedPaths = displayFiles.subList(indices.first(), indices.last() + 1).map { it.path }.toSet()
+                            }
                         }
-                    }
-                )
+                    )
+                }
             } else {
                 Spacer(modifier = Modifier.statusBarsPadding().height(54.dp))
             }
@@ -431,34 +465,6 @@ fun ExplorerScreen(
 
             // Inline Copy / Cut Progress Strip (never blocks the full screen)
             InlineTransferProgressStrip(state = transferState)
-
-            AnimatedVisibility(
-                visible = showSearchBar && !isDraggingItems,
-                enter = expandVertically(animationSpec = folmeSpring(damping = 0.85f, response = 0.28f)) + fadeIn(),
-                exit = shrinkVertically(animationSpec = folmeSpring(damping = 0.9f, response = 0.22f)) + fadeOut()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        label = "Filtrar nesta pasta...",
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(
-                        text = "✕",
-                        onClick = {
-                            searchQuery = ""
-                            showSearchBar = false
-                        }
-                    )
-                }
-            }
 
             Box(
                 modifier = Modifier.weight(1f)

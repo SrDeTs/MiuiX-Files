@@ -133,6 +133,71 @@ fun HomeScreen(
     var newName by remember { mutableStateOf("") }
     val groups = remember(recentFiles) { groupRecents(recentFiles) }
 
+    // 1:1 ES File Explorer inline top search bar state on HomeScreen
+    var showSearchHeader by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchCategory by remember { mutableStateOf(miuix.files.ui.components.EsSearchCategory.ALL) }
+    var searchResults by remember { mutableStateOf<List<FileItem>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
+
+    androidx.activity.compose.BackHandler(enabled = showSearchHeader) {
+        showSearchHeader = false
+        searchQuery = ""
+        searchResults = emptyList()
+    }
+
+    LaunchedEffect(showSearchHeader, searchQuery, searchCategory) {
+        if (!showSearchHeader || searchQuery.trim().isEmpty()) {
+            searchResults = emptyList()
+            isSearching = false
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(100)
+        isSearching = true
+        val q = searchQuery.trim().lowercase()
+        val targetCat = searchCategory.fileCategory
+        searchResults = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (targetCat != null) {
+                val catFiles = StorageManager.getCategoryFiles(targetCat, context = context)
+                catFiles.filter { it.name.lowercase().contains(q) }
+            } else {
+                val out = ArrayList<FileItem>()
+                val seen = HashSet<String>()
+                runCatching {
+                    val uri = android.provider.MediaStore.Files.getContentUri("external")
+                    val proj = arrayOf(
+                        android.provider.MediaStore.MediaColumns.DATA,
+                        android.provider.MediaStore.MediaColumns.SIZE,
+                        android.provider.MediaStore.MediaColumns.DATE_MODIFIED
+                    )
+                    context.contentResolver.query(
+                        uri, proj,
+                        "${android.provider.MediaStore.MediaColumns.DATA} LIKE ?",
+                        arrayOf("%$q%"),
+                        "${android.provider.MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+                    )?.use { c ->
+                        val dCol = c.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.DATA)
+                        while (c.moveToNext() && out.size < 200) {
+                            val p = c.getString(dCol) ?: continue
+                            val f = File(p)
+                            if (f.name.lowercase().contains(q) && f.exists() && seen.add(p)) {
+                                out.add(FileItem(f))
+                            }
+                        }
+                    }
+                }
+                android.os.Environment.getExternalStorageDirectory().walkTopDown()
+                    .maxDepth(2)
+                    .onEnter { !it.name.startsWith(".") && it.name != "Android" }
+                    .filter { it.name.lowercase().contains(q) && seen.add(it.absolutePath) }
+                    .take(100)
+                    .forEach { out.add(FileItem(it)) }
+                out
+            }
+        }
+        isSearching = false
+    }
+
     fun reload(force: Boolean = false) {
         volumes = StorageManager.getStorageVolumes(context)
         scope.launch {
@@ -153,125 +218,190 @@ fun HomeScreen(
 
     Box(modifier.fillMaxSize().background(EsBgColor)) {
         Column(Modifier.fillMaxSize()) {
-            EsTopHeader(
-                tabTitle = "Página Inicial",
-                onMenuClick = onMenuClick,
-                onTabCloseClick = { tabs.firstOrNull { it.id == activeTabId }?.let(onTabClose) },
-                tabs = tabs,
-                activeTabId = activeTabId,
-                onTabSelect = onTabSelect,
-                onTabClose = onTabClose,
-                onAddTab = onAddTab
-            )
+            if (showSearchHeader) {
+                miuix.files.ui.components.EsSearchTopHeader(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    selectedCategory = searchCategory,
+                    onCategorySelect = { searchCategory = it },
+                    onSubmitSearch = {},
+                    onWebSearch = {
+                        val q = searchQuery.trim()
+                        if (q.isNotBlank()) {
+                            runCatching {
+                                val intent = android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse("https://www.google.com/search?q=${android.net.Uri.encode(q)}")
+                                )
+                                context.startActivity(intent)
+                            }
+                        }
+                    }
+                )
+            } else {
+                EsTopHeader(
+                    tabTitle = "Página Inicial",
+                    onMenuClick = onMenuClick,
+                    onTabCloseClick = { tabs.firstOrNull { it.id == activeTabId }?.let(onTabClose) },
+                    tabs = tabs,
+                    activeTabId = activeTabId,
+                    onTabSelect = onTabSelect,
+                    onTabClose = onTabClose,
+                    onAddTab = onAddTab
+                )
+            }
 
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth().overScrollVertical(),
-                contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (showCategories) item { EsTopCategoryRow(onCategoryClick = onNavigateCategory) }
-                if (showStorage) item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        volumes.getOrNull(0)?.let { v -> EsStorageCard(v, { onNavigateDir(v.path) }, Modifier.weight(1f), Color(0xFF2F7DF6)) }
-                        volumes.getOrNull(1)?.let { v -> EsStorageCard(v, { onNavigateDir(v.path) }, Modifier.weight(1f), Color(0xFF3FE0F0)) }
-                    }
-                }
-                if (showAnalyzer) item {
-                    Card(
-                        Modifier.fillMaxWidth(), cornerRadius = 10.dp,
-                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 13.dp),
-                        colors = CardDefaults.defaultColors(color = EsCardColor, contentColor = EsTextPrimary),
-                        pressFeedbackType = PressFeedbackType.Sink, onClick = onAnalyzer
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Image(painterResource(R.drawable.es_icon_analyse_pie), null, Modifier.size(38.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text("Analis. de espaço", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = EsTextPrimary.copy(alpha = 0.88f))
-                                Spacer(Modifier.height(2.dp))
-                                Text("mais arquivos para limpar", fontSize = 10.sp, color = EsTextSecondary)
+            if (showSearchHeader && searchQuery.trim().isNotEmpty()) {
+                Column(Modifier.weight(1f).fillMaxWidth()) {
+                    if (isSearching) {
+                        Text("Procurando...", color = EsTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+                    } else if (searchResults.isEmpty()) {
+                        Text("Nenhum resultado encontrado", color = EsTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+                    } else {
+                        LazyColumn(Modifier.fillMaxSize().overScrollVertical()) {
+                            items(searchResults, key = { it.path }) { f ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            if (f.isDirectory) onNavigateDir(f.file) else onOpenFile(f.file)
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    FileThumbnail(f.file, iconFor(f), Modifier.size(38.dp).clip(RoundedCornerShape(4.dp)))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(f.name, fontSize = 14.sp, color = EsTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            "${if (f.isDirectory) "Pasta" else StorageManager.formatFileSize(f.size)} • ${f.file.parent ?: ""}",
+                                            fontSize = 11.sp,
+                                            color = EsTextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                if (showTools) item {
-                    EsToolGrid(
-                        onCleanerClick = onNavigateCleaner,
-                        onCloudClick = onCloud,
-                        onArchiveClick = { onNavigateCategory(FileCategory.ARCHIVES) },
-                        onSenderClick = onSender,
-                        onTextEditorClick = onTextEditor,
-                        onNetworkClick = onNetwork,
-                        onRecycleBinClick = { onNavigateCategory(FileCategory.RECYCLE_BIN) },
-                        onDownloadClick = { onNavigateCategory(FileCategory.DOWNLOADS) },
-                        onViewPcClick = onViewPc,
-                        onAllToolsClick = onAllTools
-                    )
-                }
-                // Arquivado Recentemente: tudo dentro de um único card, como no ES
-                if (showRecentsCard) item {
-                    Card(
-                        Modifier.fillMaxWidth(), cornerRadius = 10.dp,
-                        insideMargin = PaddingValues(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 6.dp),
-                        colors = CardDefaults.defaultColors(color = EsCardColor, contentColor = EsTextPrimary)
-                    ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Arquivado Recentemente:", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = EsTextPrimary, modifier = Modifier.weight(1f))
-                            Image(
-                                painterResource(if (showRecent) R.drawable.toolbar_show else R.drawable.toolbar_hide), null,
-                                Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).clickable {
-                                    showRecent = !showRecent
-                                    prefs.edit().putBoolean(miuix.files.ui.theme.MiuiXFilesPreferences.KEY_SHOW_RECENTS_HOME, showRecent).apply()
-                                },
-                                colorFilter = ColorFilter.tint(EsTextSecondary)
-                            )
+            } else {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth().overScrollVertical(),
+                    contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (showCategories) item { EsTopCategoryRow(onCategoryClick = onNavigateCategory) }
+                    if (showStorage) item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            volumes.getOrNull(0)?.let { v -> EsStorageCard(v, { onNavigateDir(v.path) }, Modifier.weight(1f), Color(0xFF2F7DF6)) }
+                            volumes.getOrNull(1)?.let { v -> EsStorageCard(v, { onNavigateDir(v.path) }, Modifier.weight(1f), Color(0xFF3FE0F0)) }
                         }
-                        AnimatedVisibility(
-                            visible = showRecent,
-                            enter = expandVertically(animationSpec = folmeSpring(damping = 0.85f, response = 0.30f)) + fadeIn(),
-                            exit = shrinkVertically(animationSpec = folmeSpring(damping = 0.9f, response = 0.22f)) + fadeOut()
+                    }
+                    if (showAnalyzer) item {
+                        Card(
+                            Modifier.fillMaxWidth(), cornerRadius = 10.dp,
+                            insideMargin = PaddingValues(horizontal = 10.dp, vertical = 13.dp),
+                            colors = CardDefaults.defaultColors(color = EsCardColor, contentColor = EsTextPrimary),
+                            pressFeedbackType = PressFeedbackType.Sink, onClick = onAnalyzer
                         ) {
-                            Column {
-                                if (groups.isEmpty()) {
-                                    Text("Nenhum arquivo recente", fontSize = 12.sp, color = EsTextSecondary, modifier = Modifier.padding(vertical = 16.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Image(painterResource(R.drawable.es_icon_analyse_pie), null, Modifier.size(38.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text("Analis. de espaço", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = EsTextPrimary.copy(alpha = 0.88f))
+                                    Spacer(Modifier.height(2.dp))
+                                    Text("mais arquivos para limpar", fontSize = 10.sp, color = EsTextSecondary)
                                 }
-                                groups.take(6).forEachIndexed { i, g ->
-                                    if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(EsDividerColor))
-                                    RecentGroupBlock(g, onOpenFile, onNavigateDir)
-                                }
-                                if (groups.isNotEmpty()) SeeAllFooter(onHistory)
                             }
                         }
                     }
-                }
-                if (favorites.isNotEmpty()) item {
-                    Card(
-                        Modifier.fillMaxWidth(), cornerRadius = 10.dp,
-                        insideMargin = PaddingValues(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 6.dp),
-                        colors = CardDefaults.defaultColors(color = EsCardColor, contentColor = EsTextPrimary)
-                    ) {
-                        Text("Favoritos", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = EsTextPrimary)
-                        Spacer(Modifier.height(8.dp))
-                        favorites.take(3).forEach { fav ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable { if (fav.isDirectory) onNavigateDir(fav) else onOpenFile(fav) }
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    if (showTools) item {
+                        EsToolGrid(
+                            onCleanerClick = onNavigateCleaner,
+                            onCloudClick = onCloud,
+                            onArchiveClick = { onNavigateCategory(FileCategory.ARCHIVES) },
+                            onSenderClick = onSender,
+                            onTextEditorClick = onTextEditor,
+                            onNetworkClick = onNetwork,
+                            onRecycleBinClick = { onNavigateCategory(FileCategory.RECYCLE_BIN) },
+                            onDownloadClick = { onNavigateCategory(FileCategory.DOWNLOADS) },
+                            onViewPcClick = onViewPc,
+                            onAllToolsClick = onAllTools
+                        )
+                    }
+                    // Arquivado Recentemente: tudo dentro de um único card, como no ES
+                    if (showRecentsCard) item {
+                        Card(
+                            Modifier.fillMaxWidth(), cornerRadius = 10.dp,
+                            insideMargin = PaddingValues(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 6.dp),
+                            colors = CardDefaults.defaultColors(color = EsCardColor, contentColor = EsTextPrimary)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Arquivado Recentemente:", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = EsTextPrimary, modifier = Modifier.weight(1f))
+                                Image(
+                                    painterResource(if (showRecent) R.drawable.toolbar_show else R.drawable.toolbar_hide), null,
+                                    Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).clickable {
+                                        showRecent = !showRecent
+                                        prefs.edit().putBoolean(miuix.files.ui.theme.MiuiXFilesPreferences.KEY_SHOW_RECENTS_HOME, showRecent).apply()
+                                    },
+                                    colorFilter = ColorFilter.tint(EsTextSecondary)
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = showRecent,
+                                enter = expandVertically(animationSpec = folmeSpring(damping = 0.85f, response = 0.30f)) + fadeIn(),
+                                exit = shrinkVertically(animationSpec = folmeSpring(damping = 0.9f, response = 0.22f)) + fadeOut()
                             ) {
-                                Image(painterResource(if (fav.isDirectory) R.drawable.format_folder else R.drawable.format_document), null, Modifier.size(32.dp))
-                                Spacer(Modifier.width(10.dp))
-                                Text(fav.name, fontSize = 13.sp, color = EsTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column {
+                                    if (groups.isEmpty()) {
+                                        Text("Nenhum arquivo recente", fontSize = 12.sp, color = EsTextSecondary, modifier = Modifier.padding(vertical = 16.dp))
+                                    }
+                                    groups.take(6).forEachIndexed { i, g ->
+                                        if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(EsDividerColor))
+                                        RecentGroupBlock(g, onOpenFile, onNavigateDir)
+                                    }
+                                    if (groups.isNotEmpty()) SeeAllFooter(onHistory)
+                                }
                             }
                         }
-                        SeeAllFooter(onMenuClick)
+                    }
+                    if (favorites.isNotEmpty()) item {
+                        Card(
+                            Modifier.fillMaxWidth(), cornerRadius = 10.dp,
+                            insideMargin = PaddingValues(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 6.dp),
+                            colors = CardDefaults.defaultColors(color = EsCardColor, contentColor = EsTextPrimary)
+                        ) {
+                            Text("Favoritos", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = EsTextPrimary)
+                            Spacer(Modifier.height(8.dp))
+                            favorites.take(3).forEach { fav ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable { if (fav.isDirectory) onNavigateDir(fav) else onOpenFile(fav) }
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Image(painterResource(if (fav.isDirectory) R.drawable.format_folder else R.drawable.format_document), null, Modifier.size(32.dp))
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(fav.name, fontSize = 13.sp, color = EsTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            SeeAllFooter(onMenuClick)
+                        }
                     }
                 }
             }
             EsBottomBar(
                 onNewClick = { newName = ""; showNew = true },
-                onSearchClick = onSearch,
+                onSearchClick = {
+                    showSearchHeader = !showSearchHeader
+                    if (!showSearchHeader) {
+                        searchQuery = ""
+                        searchResults = emptyList()
+                    }
+                },
                 onRefreshClick = { reload(force = true) },
                 onWindowsClick = onWindows,
                 onHistoryClick = onHistory

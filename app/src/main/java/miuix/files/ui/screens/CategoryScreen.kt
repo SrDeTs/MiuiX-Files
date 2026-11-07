@@ -101,6 +101,18 @@ fun CategoryScreen(
     var viewGridColumns by remember { mutableIntStateOf(4) }
     var showViewMenu by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
+    var searchCategory by remember(category) {
+        mutableStateOf(
+            when (category) {
+                FileCategory.IMAGES -> miuix.files.ui.components.EsSearchCategory.IMAGES
+                FileCategory.AUDIO -> miuix.files.ui.components.EsSearchCategory.AUDIO
+                FileCategory.VIDEOS -> miuix.files.ui.components.EsSearchCategory.VIDEOS
+                FileCategory.APPS -> miuix.files.ui.components.EsSearchCategory.APPS
+                FileCategory.DOCUMENTS -> miuix.files.ui.components.EsSearchCategory.DOCUMENTS
+                else -> miuix.files.ui.components.EsSearchCategory.ALL
+            }
+        )
+    }
     var searchQuery by remember { mutableStateOf("") }
     var currentSort by remember { mutableStateOf(SortOption.DATE_DESC) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -157,8 +169,11 @@ fun CategoryScreen(
     var showPropertiesDialog by remember { mutableStateOf(false) }
     var tappedApkFile by remember { mutableStateOf<File?>(null) }
 
-    androidx.activity.compose.BackHandler(enabled = isSelectionMode || showAppSubFilterMenu) {
-        if (showAppSubFilterMenu) {
+    androidx.activity.compose.BackHandler(enabled = isSelectionMode || showAppSubFilterMenu || showSearchBar) {
+        if (showSearchBar) {
+            showSearchBar = false
+            searchQuery = ""
+        } else if (showAppSubFilterMenu) {
             showAppSubFilterMenu = false
         } else {
             selectedPaths = emptySet()
@@ -203,40 +218,58 @@ fun CategoryScreen(
                     } else t
                 }
             }
-            EsTopHeader(
-                tabTitle = if (isSelectionMode) "$activeSelectedCount selecionados" else category.label,
-                onMenuClick = {
-                    if (isSelectionMode) {
-                        selectedPaths = emptySet()
-                        selectedPackages = emptySet()
-                    } else onMenuClick()
-                },
-                onTabCloseClick = onNavigateBack,
-                menuIconRes = if (isSelectionMode) R.drawable.toolbar_cancel else R.drawable.toolbar_menu,
-                tabs = displayTabs,
-                activeTabId = activeTabId,
-                onTabSelect = onTabSelect,
-                onTabClose = onTabClose,
-                onAddTab = onAddTab,
-                isSelectionMode = isSelectionMode,
-                selectedCount = activeSelectedCount,
-                totalCount = activeTotalCount,
-                onSelectAll = {
-                    if (showingInstalledApps) {
-                        selectedPackages = if (selectedPackages.size == displayInstalledApps.size && displayInstalledApps.isNotEmpty()) {
-                            emptySet()
-                        } else {
-                            displayInstalledApps.map { it.packageName }.toSet()
-                        }
-                    } else {
-                        selectedPaths = if (selectedPaths.size == displayFiles.size && displayFiles.isNotEmpty()) {
-                            emptySet()
-                        } else {
-                            displayFiles.map { it.path }.toSet()
+            if (showSearchBar) {
+                miuix.files.ui.components.EsSearchTopHeader(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    selectedCategory = searchCategory,
+                    onCategorySelect = { searchCategory = it },
+                    onSubmitSearch = {},
+                    onWebSearch = {
+                        if (searchQuery.isNotBlank()) {
+                            runCatching {
+                                val uri = android.net.Uri.parse("https://www.google.com/search?q=" + android.net.Uri.encode(searchQuery))
+                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
+                            }
                         }
                     }
-                }
-            )
+                )
+            } else {
+                EsTopHeader(
+                    tabTitle = if (isSelectionMode) "$activeSelectedCount selecionados" else category.label,
+                    onMenuClick = {
+                        if (isSelectionMode) {
+                            selectedPaths = emptySet()
+                            selectedPackages = emptySet()
+                        } else onMenuClick()
+                    },
+                    onTabCloseClick = onNavigateBack,
+                    menuIconRes = if (isSelectionMode) R.drawable.toolbar_cancel else R.drawable.toolbar_menu,
+                    tabs = displayTabs,
+                    activeTabId = activeTabId,
+                    onTabSelect = onTabSelect,
+                    onTabClose = onTabClose,
+                    onAddTab = onAddTab,
+                    isSelectionMode = isSelectionMode,
+                    selectedCount = activeSelectedCount,
+                    totalCount = activeTotalCount,
+                    onSelectAll = {
+                        if (showingInstalledApps) {
+                            selectedPackages = if (selectedPackages.size == displayInstalledApps.size && displayInstalledApps.isNotEmpty()) {
+                                emptySet()
+                            } else {
+                                displayInstalledApps.map { it.packageName }.toSet()
+                            }
+                        } else {
+                            selectedPaths = if (selectedPaths.size == displayFiles.size && displayFiles.isNotEmpty()) {
+                                emptySet()
+                            } else {
+                                displayFiles.map { it.path }.toSet()
+                            }
+                        }
+                    }
+                )
+            }
 
             // Path Header Bar with Pointed Gauge Tag (and 1:1 Blue Dropdown Selector for APP category!)
             val extRoot = remember { android.os.Environment.getExternalStorageDirectory() }
@@ -270,7 +303,7 @@ fun CategoryScreen(
                             color = Color(0xFF1F75FE)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        // 1:1 Circular Outline Chevron Icon (∨ when closed, ∧ when open)
+                        // 1:1 Circular Outline Icon (∨ when closed, ∧ when open)
                         Canvas(modifier = Modifier.size(16.dp)) {
                             val strokeColor = Color(0xFF9EA2A6)
                             drawCircle(
@@ -317,28 +350,6 @@ fun CategoryScreen(
 
             // Inline Copy / Cut Progress Strip
             InlineTransferProgressStrip(state = FileOperations.transferState)
-
-            AnimatedVisibility(
-                visible = showSearchBar,
-                enter = expandVertically(animationSpec = folmeSpring(damping = 0.85f, response = 0.28f)) + fadeIn(),
-                exit = shrinkVertically(animationSpec = folmeSpring(damping = 0.9f, response = 0.22f)) + fadeOut()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        label = "Filtrar em ${category.label}...",
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(text = "✕", onClick = { searchQuery = ""; showSearchBar = false })
-                }
-            }
 
             // Main Content Grid or List with MIUIX Folme spring transitions
             Box(modifier = Modifier.weight(1f)) {
