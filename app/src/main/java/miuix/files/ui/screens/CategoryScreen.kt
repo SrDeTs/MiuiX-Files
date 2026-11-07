@@ -531,7 +531,7 @@ fun CategoryScreen(
                     }
                 }
 
-                // 1:1 White Dropdown Card for APP Sub-Filters (matches screenshot 3: Aplicativos do usuário, etc.)
+                // Dark-themed Dropdown Card for APP Sub-Filters (matching dark MIUIX / ES theme instead of the buggy white popup)
                 if (isAppCategory && showAppSubFilterMenu) {
                     Box(
                         modifier = Modifier
@@ -543,14 +543,15 @@ fun CategoryScreen(
                     ) {
                         Column(
                             modifier = Modifier
-                                .padding(start = 6.dp, top = 2.dp)
-                                .width(200.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(Color(0xFFFAFAFA))
-                                .border(0.5.dp, Color(0xFFD5D5D5), RoundedCornerShape(3.dp))
-                                .padding(vertical = 8.dp)
+                                .padding(start = 8.dp, top = 2.dp)
+                                .width(210.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                                .border(0.8.dp, EsDividerColor, RoundedCornerShape(8.dp))
+                                .padding(vertical = 6.dp)
                         ) {
                             EsAppSubFilter.entries.forEach { option ->
+                                val isActive = appSubFilter == option
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -560,13 +561,14 @@ fun CategoryScreen(
                                             selectedPaths = emptySet()
                                             showAppSubFilterMenu = false
                                         }
+                                        .background(if (isActive) Color(0xFF1F75FE).copy(alpha = 0.14f) else Color.Transparent)
                                         .padding(horizontal = 16.dp, vertical = 13.dp)
                                 ) {
                                     Text(
                                         text = option.label,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Normal,
-                                        color = if (appSubFilter == option) Color(0xFF1F75FE) else Color(0xFF969696)
+                                        fontSize = 14.5.sp,
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isActive) Color(0xFF2F7DF6) else EsTextPrimary
                                     )
                                 }
                             }
