@@ -117,6 +117,8 @@ fun ExplorerScreen(
     var showSelectionMoreDialog by remember { mutableStateOf(false) }
     var showOpenAsDialog by remember { mutableStateOf(false) }
     var showPropertiesDialog by remember { mutableStateOf(false) }
+    var cryptoTargetFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+    var cryptoDecryptMode by remember { mutableStateOf(false) }
     var transferMode by remember { mutableStateOf<FileOperations.ClipboardMode?>(null) }
     var tappedApkFile by remember { mutableStateOf<File?>(null) }
 
@@ -149,7 +151,12 @@ fun ExplorerScreen(
             if (!showHidden && currentSort == SortOption.NAME_ASC) files = it
         }
         scope.launch {
-            files = StorageManager.listFiles(currentDir, showHidden = showHidden, sortOption = currentSort)
+            files = StorageManager.listFiles(
+                currentDir,
+                showHidden = showHidden,
+                sortOption = currentSort,
+                useRootFallback = prefs.getBoolean(MiuiXFilesPreferences.KEY_ROOT_EXPLORER, false)
+            )
             selectedPaths = emptySet()
         }
     }
@@ -1121,29 +1128,123 @@ fun ExplorerScreen(
         )
     }
 
-    // 1:1 ES File Explorer Compress (.ZIP) Name Dialog
+    // 1:1 ES File Explorer Advanced Compress Dialog (ZIP/7z/TAR.GZ + Level + Optional Password)
     if (showZipDialog) {
-        EsInputDialog(
-            title = "Compactar em .ZIP",
-            value = zipArchiveName,
-            onValueChange = { zipArchiveName = it },
-            placeholder = "Nome do arquivo .zip",
-            confirmText = "Compactar",
-            onConfirm = {
-                val selectedFiles = files.filter { selectedPaths.contains(it.path) }.map { it.file }
-                val raw = zipArchiveName.trim()
-                if (selectedFiles.isNotEmpty() && raw.isNotBlank()) {
-                    val finalZipName = if (raw.lowercase().endsWith(".zip")) raw else "$raw.zip"
-                    showZipDialog = false
-                    selectedPaths = emptySet()
-                    scope.launch {
-                        FileOperations.zipFiles(selectedFiles, File(currentDir, finalZipName))
-                        refreshFiles()
+        var format by remember { mutableStateOf(miuix.files.core.storage.ArchiveFormat.ZIP) }
+        var level by remember { mutableStateOf(miuix.files.core.storage.ArchiveCompressionLevel.NORMAL) }
+        var archivePassword by remember { mutableStateOf("") }
+        OverlayDialog(
+            show = true,
+            title = "Compactar",
+            onDismissRequest = { showZipDialog = false }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextField(
+                    value = zipArchiveName,
+                    onValueChange = { zipArchiveName = it },
+                    label = "Nome do arquivo",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Formato", fontSize = 12.sp, color = EsTextSecondary)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    miuix.files.core.storage.ArchiveFormat.entries.forEach { fmt ->
+                        val selected = format == fmt
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary else EsCardColor)
+                                .clickable {
+                                    format = fmt
+                                    val base = zipArchiveName.trim()
+                                        .removeSuffix(".zip").removeSuffix(".7z").removeSuffix(".tar.gz")
+                                    zipArchiveName = "$base.${fmt.extension}"
+                                }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                fmt.extension.uppercase(),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (selected) Color.White else EsTextPrimary
+                            )
+                        }
                     }
                 }
-            },
-            onDismiss = { showZipDialog = false }
-        )
+                if (format == miuix.files.core.storage.ArchiveFormat.ZIP) {
+                    Text("Nível de compressão", fontSize = 12.sp, color = EsTextSecondary)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            miuix.files.core.storage.ArchiveCompressionLevel.STORE to "Nenhum",
+                            miuix.files.core.storage.ArchiveCompressionLevel.FAST to "Rápido",
+                            miuix.files.core.storage.ArchiveCompressionLevel.NORMAL to "Normal",
+                            miuix.files.core.storage.ArchiveCompressionLevel.MAXIMUM to "Máx"
+                        ).forEach { (lv, lbl) ->
+                            val selected = level == lv
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary else EsCardColor)
+                                    .clickable { level = lv }
+                                    .padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(lbl, fontSize = 11.sp, color = if (selected) Color.White else EsTextPrimary)
+                            }
+                        }
+                    }
+                    TextField(
+                        value = archivePassword,
+                        onValueChange = { archivePassword = it },
+                        label = "Senha AES-256 (opcional)",
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(
+                        text = "Cancelar",
+                        onClick = { showZipDialog = false },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = "Compactar",
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        onClick = {
+                            val selectedFiles = files.filter { selectedPaths.contains(it.path) }.map { it.file }
+                            val raw = zipArchiveName.trim()
+                            if (selectedFiles.isNotEmpty() && raw.isNotBlank()) {
+                                val extSuffix = ".${format.extension}"
+                                val finalName = if (raw.lowercase().endsWith(extSuffix)) raw else "$raw$extSuffix"
+                                showZipDialog = false
+                                selectedPaths = emptySet()
+                                scope.launch {
+                                    val res = miuix.files.core.storage.ArchiveManager.compress(
+                                        sourceFiles = selectedFiles,
+                                        targetFile = File(currentDir, finalName),
+                                        format = format,
+                                        level = level,
+                                        password = archivePassword.takeIf { it.isNotEmpty() }
+                                    )
+                                    if (res.isFailure) {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Erro ao compactar: ${res.exceptionOrNull()?.message ?: ""}",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    refreshFiles()
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
     }
 
     // Delete Confirmation Dialog (MIUIX OverlayDialog with "Mover para a Reciclagem" checkbox vs direct permanent deletion)
@@ -1287,8 +1388,20 @@ fun ExplorerScreen(
                         )
                         val isHiddenItem = single.name.startsWith(".")
                         EsMenuRow(
+                            iconRes = R.drawable.toolbar_hidelist,
+                            text = "Ocultar (Lista de Ocultos)",
+                            onClick = {
+                                showSelectionMoreDialog = false
+                                MiuiXFilesPreferences.addToHideList(context, selectedFiles.map { it.absolutePath })
+                                selectedPaths = emptySet()
+                                StorageManager.invalidateCaches()
+                                refreshFiles()
+                                android.widget.Toast.makeText(context, "Movido para a Lista de Ocultos", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                        EsMenuRow(
                             iconRes = R.drawable.toolbar_hide,
-                        text = if (isHiddenItem) "Desocultar (remover '.' do nome)" else "Ocultar (adicionar '.' ao nome)",
+                            text = if (isHiddenItem) "Desocultar (remover '.' do nome)" else "Ocultar (adicionar '.' ao nome)",
                             onClick = {
                                 showSelectionMoreDialog = false
                                 val targetName = if (isHiddenItem) single.name.removePrefix(".") else ".${single.name}"
@@ -1298,6 +1411,62 @@ fun ExplorerScreen(
                                         refreshFiles()
                                     }
                                 }
+                            }
+                        )
+                        EsMenuRow(
+                            iconRes = R.drawable.toolbar_favorites,
+                            text = "Adicionar à Tela Inicial",
+                            onClick = {
+                                showSelectionMoreDialog = false
+                                selectedPaths = emptySet()
+                                val sm = context.getSystemService(android.content.pm.ShortcutManager::class.java)
+                                if (sm != null && sm.isRequestPinShortcutSupported) {
+                                    val openIntent = android.content.Intent(context, miuix.files.MainActivity::class.java).apply {
+                                        action = android.content.Intent.ACTION_VIEW
+                                        putExtra("extra_open_path", single.absolutePath)
+                                    }
+                                    val shortcut = android.content.pm.ShortcutInfo.Builder(context, "es_path_${single.absolutePath.hashCode()}")
+                                        .setShortLabel(single.name.take(24))
+                                        .setLongLabel(single.name)
+                                        .setIcon(
+                                            android.graphics.drawable.Icon.createWithResource(
+                                                context,
+                                                if (single.isDirectory) R.drawable.format_folder else R.drawable.format_document
+                                            )
+                                        )
+                                        .setIntent(openIntent)
+                                        .build()
+                                    sm.requestPinShortcut(shortcut, null)
+                                } else {
+                                    android.widget.Toast.makeText(context, "Launcher não suporta atalhos fixados", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+                    }
+                    if (selectedFiles.size > 1) {
+                        EsMenuRow(
+                            iconRes = R.drawable.toolbar_hidelist,
+                            text = "Ocultar (${selectedFiles.size} itens)",
+                            onClick = {
+                                showSelectionMoreDialog = false
+                                MiuiXFilesPreferences.addToHideList(context, selectedFiles.map { it.absolutePath })
+                                selectedPaths = emptySet()
+                                StorageManager.invalidateCaches()
+                                refreshFiles()
+                                android.widget.Toast.makeText(context, "Itens movidos para a Lista de Ocultos", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
+                    val encryptableFiles = selectedFiles.filter { it.isFile }
+                    if (encryptableFiles.isNotEmpty()) {
+                        val allEncrypted = encryptableFiles.all { miuix.files.core.storage.FileCryptoManager.isEncrypted(it) }
+                        EsMenuRow(
+                            iconRes = if (allEncrypted) R.drawable.toolbar_decryption else R.drawable.toolbar_encryption,
+                            text = if (allEncrypted) "Descriptografar (.eslock)" else "Criptografar (AES-256)",
+                            onClick = {
+                                showSelectionMoreDialog = false
+                                cryptoDecryptMode = allEncrypted
+                                cryptoTargetFiles = encryptableFiles
                             }
                         )
                     }
@@ -1314,29 +1483,43 @@ fun ExplorerScreen(
                             showZipDialog = true
                         }
                     )
-                    if (selectedFiles.size == 1 && selectedFiles.first().extension.lowercase() == "zip") {
+                    if (selectedFiles.size == 1 && miuix.files.core.storage.ArchiveManager.isSupportedArchive(selectedFiles.first())) {
+                        val zf = selectedFiles.first()
+                        val folderName = zf.nameWithoutExtension.removeSuffix(".tar")
                         EsMenuRow(
                             iconRes = R.drawable.toolbar_extractto,
-                        text = "Extrair para /${selectedFiles.first().nameWithoutExtension}/",
+                            text = "Extrair para /$folderName/",
                             onClick = {
                                 showSelectionMoreDialog = false
-                                val zf = selectedFiles.first()
                                 selectedPaths = emptySet()
                                 scope.launch {
-                                    FileOperations.unzip(zf, File(currentDir, zf.nameWithoutExtension))
+                                    val res = miuix.files.core.storage.ArchiveManager.extract(zf, File(currentDir, folderName))
+                                    if (res.isFailure) {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Abra o arquivo para informar a senha ou verificar erro",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                     refreshFiles()
                                 }
                             }
                         )
                         EsMenuRow(
                             iconRes = R.drawable.toolbar_extractto,
-                        text = "Extrair no Diretório Atual",
+                            text = "Extrair no Diretório Atual",
                             onClick = {
                                 showSelectionMoreDialog = false
-                                val zf = selectedFiles.first()
                                 selectedPaths = emptySet()
                                 scope.launch {
-                                    FileOperations.unzip(zf, currentDir)
+                                    val res = miuix.files.core.storage.ArchiveManager.extract(zf, currentDir)
+                                    if (res.isFailure) {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Abra o arquivo para informar a senha ou verificar erro",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                     refreshFiles()
                                 }
                             }
@@ -1451,6 +1634,89 @@ fun ExplorerScreen(
         )
     }
 
+    if (cryptoTargetFiles.isNotEmpty()) {
+        var pwd by remember { mutableStateOf("") }
+        var deleteSrc by remember { mutableStateOf(true) }
+        var busy by remember { mutableStateOf(false) }
+        OverlayDialog(
+            show = true,
+            title = if (cryptoDecryptMode) "Descriptografar arquivo(s)" else "Criptografar (AES-256)",
+            onDismissRequest = { if (!busy) cryptoTargetFiles = emptyList() }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "${cryptoTargetFiles.size} arquivo(s) selecionado(s)",
+                    fontSize = 12.5.sp,
+                    color = EsTextSecondary
+                )
+                TextField(
+                    value = pwd,
+                    onValueChange = { pwd = it },
+                    label = "Senha",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    Modifier.fillMaxWidth().clickable { deleteSrc = !deleteSrc }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    top.yukonga.miuix.kmp.basic.Checkbox(
+                        state = androidx.compose.ui.state.ToggleableState(deleteSrc),
+                        onClick = { deleteSrc = !deleteSrc }
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (cryptoDecryptMode) "Excluir arquivo .eslock após descriptografar"
+                        else "Excluir original após criptografar",
+                        fontSize = 12.5.sp,
+                        color = EsTextPrimary
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(
+                        text = "Cancelar",
+                        enabled = !busy,
+                        onClick = { cryptoTargetFiles = emptyList() },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = if (busy) "Processando..." else if (cryptoDecryptMode) "Descriptografar" else "Criptografar",
+                        enabled = !busy && pwd.isNotEmpty(),
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        onClick = {
+                            val targets = cryptoTargetFiles
+                            val decrypt = cryptoDecryptMode
+                            busy = true
+                            scope.launch {
+                                var ok = 0
+                                var err: String? = null
+                                for (f in targets) {
+                                    val r = if (decrypt) {
+                                        miuix.files.core.storage.FileCryptoManager.decryptFile(f, pwd, deleteSrc)
+                                    } else {
+                                        miuix.files.core.storage.FileCryptoManager.encryptFile(f, pwd, deleteSrc)
+                                    }
+                                    if (r.isSuccess) ok++ else err = r.exceptionOrNull()?.message
+                                }
+                                busy = false
+                                cryptoTargetFiles = emptyList()
+                                selectedPaths = emptySet()
+                                refreshFiles()
+                                val msg = if (err == null) {
+                                    if (decrypt) "$ok arquivo(s) descriptografado(s)" else "$ok arquivo(s) criptografado(s)"
+                                } else {
+                                    "$ok concluído(s). Erro: $err"
+                                }
+                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+
     if (showPropertiesDialog) {
         val selectedFiles = remember(files, selectedPaths) {
             files.filter { selectedPaths.contains(it.path) }.map { it.file }
@@ -1539,7 +1805,88 @@ fun ExplorerScreen(
                         val sizeLabel = if (isCalculatingSize) "${StorageManager.formatFileSize(totalBytes)} (calculando...)" else "${StorageManager.formatFileSize(totalBytes)} ($totalBytes B)"
                         Text("Tamanho: $sizeLabel", fontSize = 12.sp, color = EsTextSecondary)
                         Text("Modificado: ${StorageManager.formatDate(first.lastModified())}", fontSize = 12.sp, color = EsTextSecondary)
-                        Text("Permissões: ${if (first.canRead()) "r" else "-"}${if (first.canWrite()) "w" else "-"}${if (first.canExecute()) "x" else "-"}", fontSize = 12.sp, color = EsTextSecondary)
+                        var permInfo by remember(first) { mutableStateOf<miuix.files.core.storage.LinuxPermInfo?>(null) }
+                        var showChmodEditor by remember { mutableStateOf(false) }
+                        val rootEnabled = remember(prefs) { prefs.getBoolean(MiuiXFilesPreferences.KEY_ROOT_EXPLORER, false) }
+                        LaunchedEffect(first) {
+                            if (first != null && selectedFiles.size == 1) {
+                                permInfo = miuix.files.core.storage.RootManager.getPermissions(first, rootEnabled)
+                            }
+                        }
+                        val permText = permInfo?.let { "${it.symbolic} (${it.octal}) • ${it.owner}:${it.group}" }
+                            ?: "${if (first.canRead()) "r" else "-"}${if (first.canWrite()) "w" else "-"}${if (first.canExecute()) "x" else "-"}"
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Permissões: $permText", fontSize = 12.sp, color = EsTextSecondary, modifier = Modifier.weight(1f))
+                            if (selectedFiles.size == 1) {
+                                Text(
+                                    "Alterar",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable { showChmodEditor = !showChmodEditor }.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (showChmodEditor && selectedFiles.size == 1) {
+                            val initMode = permInfo?.octal?.takeLast(3) ?: "644"
+                            var uBit by remember(initMode) { mutableIntStateOf(initMode.getOrNull(0)?.digitToIntOrNull() ?: 6) }
+                            var gBit by remember(initMode) { mutableIntStateOf(initMode.getOrNull(1)?.digitToIntOrNull() ?: 4) }
+                            var oBit by remember(initMode) { mutableIntStateOf(initMode.getOrNull(2)?.digitToIntOrNull() ?: 4) }
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(EsCardColor)
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("chmod 0$uBit$gBit$oBit", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = EsTextPrimary)
+                                listOf(
+                                    Triple("Dono", uBit) { v: Int -> uBit = v },
+                                    Triple("Grupo", gBit) { v: Int -> gBit = v },
+                                    Triple("Outros", oBit) { v: Int -> oBit = v }
+                                ).forEach { (who, bits, setBits) ->
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(who, fontSize = 11.5.sp, color = EsTextSecondary, modifier = Modifier.width(56.dp))
+                                        listOf("R" to 4, "W" to 2, "X" to 1).forEach { (lbl, flag) ->
+                                            val on = (bits and flag) != 0
+                                            Box(
+                                                Modifier
+                                                    .padding(end = 6.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(if (on) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary else EsBgColor)
+                                                    .clickable { setBits(if (on) bits and flag.inv() else bits or flag) }
+                                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(lbl, fontSize = 11.sp, color = if (on) Color.White else EsTextSecondary)
+                                            }
+                                        }
+                                    }
+                                }
+                                TextButton(
+                                    text = "Aplicar chmod 0$uBit$gBit$oBit",
+                                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                                    onClick = {
+                                        val octal = "0$uBit$gBit$oBit"
+                                        scope.launch {
+                                            val res = miuix.files.core.storage.RootManager.chmod(first, octal, rootEnabled)
+                                            if (res.isSuccess) {
+                                                permInfo = miuix.files.core.storage.RootManager.getPermissions(first, rootEnabled)
+                                                showChmodEditor = false
+                                                android.widget.Toast.makeText(context, "Permissões aplicadas ($octal)", android.widget.Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                android.widget.Toast.makeText(context, "Falha: ${res.exceptionOrNull()?.message ?: "sem permissão"}", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
                         if (selectedFiles.size == 1 && first.isFile) {
                             Text(
                                 text = "MD5: $md5 (toque para copiar)",

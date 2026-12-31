@@ -59,10 +59,25 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.4")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.4")
 
-    // Rede: clientes SMB, FTP e WebDAV
+    // Rede: clientes SMB, FTP, SFTP e WebDAV
     implementation("com.hierynomus:smbj:0.15.0")
     implementation("commons-net:commons-net:3.13.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.github.mwiede:jsch:0.2.21")
+
+    // Compactação avançada: ZIP com senha, 7z, TAR, GZ, BZ2, XZ, RAR
+    implementation("net.lingala.zip4j:zip4j:2.11.5")
+    implementation("org.apache.commons:commons-compress:1.27.1")
+    implementation("org.tukaani:xz:1.10")
+    implementation("com.github.junrar:junrar:7.5.5")
+
+    // Player de vídeo/áudio embutido e reprodução em segundo plano
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("androidx.media3:media3-session:1.5.1")
+
+    // QR Code para Remetente P2P e Ver no PC
+    implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
 }

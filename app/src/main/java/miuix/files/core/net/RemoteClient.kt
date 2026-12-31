@@ -8,6 +8,7 @@ import java.io.OutputStream
 enum class RemoteProtocol(val label: String, val defaultPort: Int) {
     SMB("SMB", 445),
     FTP("FTP", 21),
+    SFTP("SFTP", 22),
     WEBDAV("WebDAV", 0)
 }
 
@@ -48,6 +49,7 @@ interface RemoteClient : Closeable {
 fun openRemoteClient(connection: RemoteConnection, password: String): RemoteClient = when (connection.protocol) {
     RemoteProtocol.SMB -> SmbRemoteClient(connection, password)
     RemoteProtocol.FTP -> FtpRemoteClient(connection, password)
+    RemoteProtocol.SFTP -> SftpRemoteClient(connection, password)
     RemoteProtocol.WEBDAV -> WebDavRemoteClient(connection, password)
 }
 

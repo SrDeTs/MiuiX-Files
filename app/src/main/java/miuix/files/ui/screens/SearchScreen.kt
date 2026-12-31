@@ -155,7 +155,7 @@ fun SearchScreen(onBack: () -> Unit, onOpen: (FileItem) -> Unit) {
 }
 
 @Composable
-private fun ColumnScope.FileRows(list: List<FileItem>, onOpen: (FileItem) -> Unit) {
+internal fun ColumnScope.FileRows(list: List<FileItem>, onOpen: (FileItem) -> Unit) {
     LazyColumn(Modifier.weight(1f)) {
         items(list, key = { it.path }) { f ->
             Row(
@@ -637,14 +637,31 @@ fun ImageViewerScreen(file: File, onBack: () -> Unit) {
                         iconRes = R.drawable.toolbar_image,
                         modifier = Modifier.weight(1f)
                     ) {
-                        runCatching {
-                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", currentFile)
-                            val intent = Intent(Intent.ACTION_ATTACH_DATA).apply {
-                                setDataAndType(uri, "image/*")
-                                putExtra("mimeType", "image/*")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        scope.launch {
+                            val bmp = withContext(Dispatchers.IO) {
+                                android.graphics.BitmapFactory.decodeFile(currentFile.absolutePath)
                             }
-                            context.startActivity(Intent.createChooser(intent, "Definir como"))
+                            if (bmp != null) {
+                                val applied = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        android.app.WallpaperManager.getInstance(context).setBitmap(bmp)
+                                        true
+                                    }.getOrDefault(false)
+                                }
+                                if (applied) {
+                                    Toast.makeText(context, "Papel de parede atualizado!", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    runCatching {
+                                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", currentFile)
+                                        val intent = Intent(Intent.ACTION_ATTACH_DATA).apply {
+                                            setDataAndType(uri, "image/*")
+                                            putExtra("mimeType", "image/*")
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(intent, "Definir como"))
+                                    }
+                                }
+                            }
                         }
                     }
                     ImageViewerBottomAction(
@@ -816,188 +833,339 @@ private fun ImageViewerBottomAction(
     }
 }
 
-/** ES Zip Viewer: inspeciona entradas de um arquivo .zip e extrai com 1 toque. */
+/** ES Archive Viewer: inspeciona entradas de .zip, .7z, .rar, .tar, .gz, .bz2, .xz e extrai (com suporte a senha). */
 @Composable
 fun ZipViewerScreen(zipFile: File, onBack: () -> Unit, onNavigateDir: (File) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var entries by remember { mutableStateOf<List<Pair<String, Long>>>(emptyList()) }
+    var entries by remember { mutableStateOf<List<miuix.files.core.storage.ArchiveEntryInfo>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var extracting by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var showPasswordDialog by remember { mutableStateOf(false) }
+    var passwordInput by remember { mutableStateOf("") }
+    var activePassword by remember { mutableStateOf<String?>(null) }
+    var pendingExtractTarget by remember { mutableStateOf<File?>(null) }
     BackHandler(onBack = onBack)
 
-    LaunchedEffect(zipFile.path) {
-        entries = withContext(Dispatchers.IO) {
-            val out = ArrayList<Pair<String, Long>>()
-            runCatching {
-                java.util.zip.ZipFile(zipFile).use { zf ->
-                    val e = zf.entries()
-                    while (e.hasMoreElements() && out.size < 500) {
-                        val ze = e.nextElement()
-                        out.add(ze.name to ze.size.coerceAtLeast(0L))
-                    }
-                }
+    suspend fun loadEntries(pwd: String?) {
+        loading = true
+        errorMsg = null
+        val res = miuix.files.core.storage.ArchiveManager.listEntries(zipFile, pwd)
+        if (res.isSuccess) {
+            entries = res.getOrDefault(emptyList())
+        } else {
+            val msg = res.exceptionOrNull()?.message.orEmpty()
+            if (msg.contains("password", ignoreCase = true) || msg.contains("encrypt", ignoreCase = true)) {
+                showPasswordDialog = true
+            } else {
+                errorMsg = msg.ifBlank { "Não foi possível ler o arquivo compactado" }
             }
-            out
         }
         loading = false
     }
 
+    LaunchedEffect(zipFile.path) {
+        loadEntries(null)
+    }
+
+    fun startExtract(targetDir: File, pwd: String? = activePassword) {
+        scope.launch {
+            extracting = true
+            val needsPwd = pwd.isNullOrEmpty() && miuix.files.core.storage.ArchiveManager.isPasswordProtected(zipFile)
+            if (needsPwd) {
+                extracting = false
+                pendingExtractTarget = targetDir
+                showPasswordDialog = true
+                return@launch
+            }
+            val res = miuix.files.core.storage.ArchiveManager.extract(zipFile, targetDir, pwd)
+            extracting = false
+            if (res.isSuccess) {
+                Toast.makeText(context, "Extraído (${res.getOrDefault(0)} itens) para ${targetDir.name}", Toast.LENGTH_SHORT).show()
+                onNavigateDir(targetDir)
+            } else {
+                val msg = res.exceptionOrNull()?.message.orEmpty()
+                if (msg.contains("password", ignoreCase = true) || msg.contains("wrong", ignoreCase = true) || msg.contains("encrypt", ignoreCase = true)) {
+                    pendingExtractTarget = targetDir
+                    showPasswordDialog = true
+                    Toast.makeText(context, "Senha necessária ou incorreta", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Falha ao extrair: ${msg.ifBlank { "erro desconhecido" }}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     EsSubScreen(zipFile.name, onBack) {
         Row(
-            Modifier.fillMaxWidth().padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("${entries.size} itens no arquivo", fontSize = 13.sp, color = EsTextSecondary)
+            Text(
+                "${entries.size} itens",
+                fontSize = 13.sp,
+                color = EsTextSecondary,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                text = "Extrair Aqui",
+                enabled = !extracting,
+                onClick = { startExtract(zipFile.parentFile ?: File("/sdcard")) }
+            )
             Button(
                 enabled = !extracting,
                 onClick = {
-                    scope.launch {
-                        extracting = true
-                        val targetDir = File(zipFile.parentFile, zipFile.nameWithoutExtension)
-                        val res = miuix.files.core.storage.FileOperations.unzip(zipFile, targetDir)
-                        extracting = false
-                        if (res.isSuccess) {
-                            Toast.makeText(context, "Extraído para ${targetDir.name}", Toast.LENGTH_SHORT).show()
-                            onNavigateDir(targetDir)
-                        } else {
-                            Toast.makeText(context, "Falha ao extrair arquivo", Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    val base = zipFile.nameWithoutExtension.removeSuffix(".tar")
+                    startExtract(File(zipFile.parentFile, base))
                 }
             ) {
-                Text(if (extracting) "Extraindo..." else "Extrair Aqui")
+                Text(if (extracting) "Extraindo..." else "Extrair p/ Pasta")
             }
         }
         if (loading) {
             Text("Lendo arquivo compactado...", color = EsTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+        } else if (errorMsg != null) {
+            Text(errorMsg!!, color = Color(0xFFEF5350), fontSize = 13.sp, modifier = Modifier.padding(16.dp))
         } else {
             LazyColumn(Modifier.weight(1f)) {
-                items(entries, key = { it.first }) { (name, size) ->
-                    val isDir = name.endsWith("/")
+                items(entries, key = { it.name }) { entry ->
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Image(painterResource(if (isDir) R.drawable.format_folder else R.drawable.format_document), null, Modifier.size(32.dp))
+                        Image(
+                            painterResource(if (entry.isDirectory) R.drawable.format_folder else R.drawable.format_document),
+                            null,
+                            Modifier.size(32.dp)
+                        )
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(name.trimEnd('/'), fontSize = 13.5.sp, color = EsTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (!isDir) Text(StorageManager.formatFileSize(size), fontSize = 11.sp, color = EsTextSecondary)
+                            Text(
+                                entry.name.trimEnd('/') + if (entry.isEncrypted) " 🔒" else "",
+                                fontSize = 13.5.sp,
+                                color = EsTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!entry.isDirectory) {
+                                Text(StorageManager.formatFileSize(entry.size), fontSize = 11.sp, color = EsTextSecondary)
+                            }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (showPasswordDialog) {
+        OverlayDialog(
+            show = true,
+            title = "Arquivo protegido por senha",
+            onDismissRequest = {
+                showPasswordDialog = false
+                pendingExtractTarget = null
+            }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextField(
+                    value = passwordInput,
+                    onValueChange = { passwordInput = it },
+                    label = "Senha do arquivo",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(
+                        text = "Cancelar",
+                        onClick = {
+                            showPasswordDialog = false
+                            pendingExtractTarget = null
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = "Desbloquear",
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        onClick = {
+                            val pwd = passwordInput
+                            activePassword = pwd
+                            showPasswordDialog = false
+                            val target = pendingExtractTarget
+                            pendingExtractTarget = null
+                            if (target != null) {
+                                startExtract(target, pwd)
+                            } else {
+                                scope.launch { loadEntries(pwd) }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
     }
 }
 
-/** ES Audio Player: reprodutor de música embutido. */
+/** ES Audio Player: reprodutor de música embutido com serviço em segundo plano, notificação e playlist. */
 @Composable
 fun AudioPlayerScreen(file: File, onBack: () -> Unit) {
-    var playing by remember { mutableStateOf(false) }
-    var durationMs by remember { mutableIntStateOf(0) }
-    var posMs by remember { mutableIntStateOf(0) }
-    val player = remember { android.media.MediaPlayer() }
+    val context = LocalContext.current
+    val audioExts = remember { setOf("mp3", "wav", "flac", "m4a", "ogg", "aac", "opus") }
+    val folderPlaylist = remember(file.path) {
+        val siblings = file.parentFile?.listFiles()
+            ?.filter { it.isFile && it.extension.lowercase() in audioExts }
+            ?.sortedBy { it.name.lowercase() }
+            .orEmpty()
+        if (siblings.isEmpty()) listOf(file) else siblings
+    }
+    val state by miuix.files.core.media.AudioPlaybackService.state.collectAsState()
 
-    BackHandler {
-        runCatching { player.stop(); player.release() }
-        onBack()
-    }
-    DisposableEffect(file.path) {
-        runCatching {
-            player.setDataSource(file.path)
-            player.prepare()
-            durationMs = player.duration
-            player.start()
-            playing = true
-            player.setOnCompletionListener { playing = false }
-        }
-        onDispose {
-            runCatching { player.release() }
-        }
-    }
-    LaunchedEffect(playing) {
-        while (playing) {
-            posMs = runCatching { player.currentPosition }.getOrDefault(0)
-            delay(300)
+    BackHandler(onBack = onBack)
+
+    LaunchedEffect(file.path) {
+        val startIdx = folderPlaylist.indexOfFirst { it.absolutePath == file.absolutePath }.coerceAtLeast(0)
+        if (state.currentFile?.absolutePath != file.absolutePath) {
+            miuix.files.core.media.AudioPlaybackService.play(context, folderPlaylist, startIdx)
         }
     }
 
-    fun fmt(ms: Int): String {
-        val s = (ms / 1000).coerceAtLeast(0)
+    LaunchedEffect(Unit) {
+        while (true) {
+            miuix.files.core.media.AudioPlaybackService.activeInstance?.pollProgress()
+            delay(400)
+        }
+    }
+
+    fun fmt(ms: Long): String {
+        val s = (ms / 1000L).coerceAtLeast(0L)
         return String.format("%02d:%02d", s / 60, s % 60)
+    }
+
+    val activeFile = state.currentFile ?: file
+    val repeatLabel = when (state.repeatMode) {
+        androidx.media3.common.Player.REPEAT_MODE_ALL -> "Repetir: Tudo"
+        androidx.media3.common.Player.REPEAT_MODE_ONE -> "Repetir: 1"
+        else -> "Repetir: Off"
     }
 
     EsSubScreen("ES Media Player", onBack) {
         Column(
-            Modifier.fillMaxSize().padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            Modifier.fillMaxSize().padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Card(
                 Modifier.fillMaxWidth(),
                 cornerRadius = 16.dp,
-                insideMargin = PaddingValues(24.dp),
+                insideMargin = PaddingValues(18.dp),
                 colors = CardDefaults.defaultColors(color = EsCardColor, contentColor = EsTextPrimary)
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    Image(painterResource(R.drawable.es_cat_music), null, Modifier.size(72.dp))
-                    Spacer(Modifier.height(16.dp))
-                    Text(file.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = EsTextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(8.dp))
-                    Text("${fmt(posMs)} / ${fmt(durationMs)}", fontSize = 13.sp, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary)
-                    Spacer(Modifier.height(14.dp))
-                    top.yukonga.miuix.kmp.basic.LinearProgressIndicator(
-                        progress = if (durationMs > 0) (posMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f,
-                        height = 5.dp
+                    Image(painterResource(R.drawable.es_cat_music), null, Modifier.size(64.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        activeFile.name,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = EsTextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "${fmt(state.positionMs)} / ${fmt(state.durationMs)}",
+                        fontSize = 12.5.sp,
+                        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    top.yukonga.miuix.kmp.basic.Slider(
+                        value = if (state.durationMs > 0) (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f,
+                        onValueChange = { frac ->
+                            val target = (frac * state.durationMs).toLong()
+                            miuix.files.core.media.AudioPlaybackService.activeInstance?.seekTo(target)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
-                            onClick = {
-                                runCatching {
-                                    val next = (player.currentPosition - 10_000).coerceAtLeast(0)
-                                    player.seekTo(next)
-                                    posMs = next
-                                }
-                            },
+                            onClick = { miuix.files.core.media.AudioPlaybackService.sendAction(context, miuix.files.core.media.AudioPlaybackService.ACTION_PREV) },
                             modifier = Modifier.weight(1f)
-                        ) {
-                            Text("-10s")
-                        }
+                        ) { Text("⏮") }
                         Button(
-                            onClick = {
-                                runCatching {
-                                    if (player.isPlaying) {
-                                        player.pause()
-                                        playing = false
-                                    } else {
-                                        player.start()
-                                        playing = true
-                                    }
-                                }
-                            },
-                            modifier = Modifier.weight(1.4f)
-                        ) {
-                            Text(if (playing) "Pausar" else "Reproduzir")
-                        }
+                            onClick = { miuix.files.core.media.AudioPlaybackService.sendAction(context, miuix.files.core.media.AudioPlaybackService.ACTION_TOGGLE) },
+                            modifier = Modifier.weight(1.5f)
+                        ) { Text(if (state.isPlaying) "⏸ Pausar" else "▶ Tocar") }
                         Button(
-                            onClick = {
-                                runCatching {
-                                    val next = (player.currentPosition + 10_000).coerceAtMost(durationMs)
-                                    player.seekTo(next)
-                                    posMs = next
-                                }
-                            },
+                            onClick = { miuix.files.core.media.AudioPlaybackService.sendAction(context, miuix.files.core.media.AudioPlaybackService.ACTION_NEXT) },
                             modifier = Modifier.weight(1f)
-                        ) {
-                            Text("+10s")
-                        }
+                        ) { Text("⏭") }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextButton(
+                            text = if (state.shuffle) "Aleatório: On" else "Aleatório: Off",
+                            onClick = { miuix.files.core.media.AudioPlaybackService.activeInstance?.toggleShuffle() },
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            text = repeatLabel,
+                            onClick = { miuix.files.core.media.AudioPlaybackService.activeInstance?.toggleRepeat() },
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            text = "Parar",
+                            onClick = {
+                                miuix.files.core.media.AudioPlaybackService.sendAction(context, miuix.files.core.media.AudioPlaybackService.ACTION_STOP)
+                                onBack()
+                            },
+                            modifier = Modifier.weight(0.8f)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Lista de reprodução (${state.playlist.size.coerceAtLeast(folderPlaylist.size)} faixas • continua em segundo plano)",
+                fontSize = 12.sp,
+                color = EsTextSecondary,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+            )
+            val displayList = state.playlist.ifEmpty { folderPlaylist }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(displayList.size, key = { displayList[it].absolutePath }) { idx ->
+                    val track = displayList[idx]
+                    val active = idx == state.currentIndex
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary.copy(alpha = 0.2f) else EsCardColor)
+                            .clickable { miuix.files.core.media.AudioPlaybackService.activeInstance?.playIndex(idx) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (active && state.isPlaying) "▶" else "${idx + 1}.",
+                            fontSize = 12.sp,
+                            color = if (active) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary else EsTextSecondary,
+                            modifier = Modifier.width(28.dp)
+                        )
+                        Text(
+                            track.nameWithoutExtension,
+                            fontSize = 13.sp,
+                            color = EsTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
@@ -1075,6 +1243,15 @@ fun ViewOnPcScreen(onBack: () -> Unit) {
                         else "Toque em Iniciar para acessar seus arquivos do celular no navegador do computador.",
                         fontSize = 13.sp, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary
                     )
+                    if (running) {
+                        val qr = remember(ip, port) { generateQrBitmap("http://$ip:$port", 360) }
+                        if (qr != null) {
+                            Spacer(Modifier.height(12.dp))
+                            Box(Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White).padding(8.dp)) {
+                                Image(qr.asImageBitmap(), "QR Code", Modifier.size(160.dp))
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(18.dp))
                     Button(
                         onClick = { if (running) stopServer() else startServer() },

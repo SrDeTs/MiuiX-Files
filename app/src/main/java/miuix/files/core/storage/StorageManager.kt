@@ -79,14 +79,25 @@ object StorageManager {
     suspend fun listFiles(
         directory: File,
         showHidden: Boolean = false,
-        sortOption: SortOption = SortOption.NAME_ASC
+        sortOption: SortOption = SortOption.NAME_ASC,
+        useRootFallback: Boolean = false
     ): List<FileItem> = withContext(Dispatchers.IO) {
-        if (!directory.exists() || !directory.isDirectory) return@withContext emptyList()
+        if (!directory.exists() && !useRootFallback) return@withContext emptyList()
 
-        val rawFiles = directory.listFiles() ?: return@withContext emptyList()
+        val rawFiles = directory.listFiles()
+        val hideList = miuix.files.ui.theme.MiuiXFilesPreferences.cachedHideList
+        if (rawFiles == null) {
+            if (!useRootFallback) return@withContext emptyList()
+            val rootItems = RootManager.listFilesAsRoot(directory, showHidden)
+                .filter { it.path !in hideList }
+            val dirs = rootItems.filter { it.isDirectory }
+            val files = rootItems.filter { !it.isDirectory }
+            return@withContext sortList(dirs, sortOption) + sortList(files, sortOption)
+        }
 
         val items = ArrayList<FileItem>(rawFiles.size)
         for (file in rawFiles) {
+            if (file.absolutePath in hideList) continue
             val name = file.name
             val hidden = name.startsWith(".")
             if (!showHidden && hidden) continue

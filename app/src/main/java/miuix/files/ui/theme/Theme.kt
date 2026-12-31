@@ -101,6 +101,39 @@ object MiuiXFilesPreferences {
     private const val KEY_HISTORY = "history_paths"
     private const val HISTORY_LIMIT = 200
 
+    // Lista de Ocultos (HideList)
+    const val KEY_HIDE_LIST = "hide_list_paths"
+    @Volatile
+    var cachedHideList: Set<String> = emptySet()
+        private set
+
+    fun initHideListCache(context: Context) {
+        cachedHideList = prefs(context).getStringSet(KEY_HIDE_LIST, emptySet()).orEmpty().toSet()
+    }
+
+    fun getHideList(context: Context): Set<String> {
+        val set = prefs(context).getStringSet(KEY_HIDE_LIST, emptySet()).orEmpty().toSet()
+        cachedHideList = set
+        return set
+    }
+
+    fun addToHideList(context: Context, paths: Collection<String>) {
+        val updated = getHideList(context).toMutableSet().apply { addAll(paths) }
+        prefs(context).edit().putStringSet(KEY_HIDE_LIST, updated).apply()
+        cachedHideList = updated
+    }
+
+    fun removeFromHideList(context: Context, path: String) {
+        val updated = getHideList(context).toMutableSet().apply { remove(path) }
+        prefs(context).edit().putStringSet(KEY_HIDE_LIST, updated).apply()
+        cachedHideList = updated
+    }
+
+    fun clearHideList(context: Context) {
+        prefs(context).edit().remove(KEY_HIDE_LIST).apply()
+        cachedHideList = emptySet()
+    }
+
     /** Dados do usuário que "Restaurar padrões" preserva e que nunca vão para o backup de senha. */
     private val SECRET_KEYS = setOf(KEY_PASSWORD_HASH, KEY_PASSWORD_SALT, KEY_START_LOCK, KEY_NET_LOCK)
     private val USER_DATA_KEYS = SECRET_KEYS + KEY_FAVORITES + KEY_HISTORY

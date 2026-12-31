@@ -46,8 +46,12 @@ sealed class Screen {
     data object Tools : Screen()
     data class TextEditor(val file: File? = null) : Screen()
     data class ImageViewer(val file: File) : Screen()
+    data class VideoPlayer(val file: File) : Screen()
     data class ZipViewer(val file: File) : Screen()
     data class AudioPlayer(val file: File) : Screen()
+    data object HideList : Screen()
+    data object Downloader : Screen()
+    data object Gestures : Screen()
     data object ViewOnPc : Screen()
     data class Network(val title: String, val cloud: Boolean = false) : Screen()
     data class ConnectionEdit(val connectionId: String?, val cloud: Boolean) : Screen()
@@ -97,7 +101,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        MiuiXFilesPreferences.initHideListCache(this)
         checkStoragePermissions()
+        handleIncomingSendIntent(intent)
 
         setContent {
             MiuiXFilesTheme {
@@ -118,7 +124,14 @@ class MainActivity : ComponentActivity() {
                 val windows = remember {
                     mutableStateListOf(
                         WindowSession(id = "home", screen = Screen.Home)
-                    ).apply { defaultWindowScreen()?.let { add(WindowSession(id = "win_default", screen = it)) } }
+                    ).apply {
+                        val shortcutPath = intent?.getStringExtra("extra_open_path")
+                        val shortcutFile = shortcutPath?.let(::File)?.takeIf { it.exists() }
+                        when {
+                            shortcutFile != null && shortcutFile.isDirectory -> add(WindowSession(id = "win_shortcut", screen = Screen.Explorer(shortcutFile)))
+                            else -> defaultWindowScreen()?.let { add(WindowSession(id = "win_default", screen = it)) }
+                        }
+                    }
                 }
                 var activeWindowIndex by remember { mutableIntStateOf(windows.lastIndex) }
                 var previousWindowIndex by remember { mutableIntStateOf(0) }
@@ -216,15 +229,27 @@ class MainActivity : ComponentActivity() {
                     ) {
                         val textExts = remember { setOf("txt", "md", "json", "xml", "log", "csv", "ini", "conf", "prop", "sh", "kt", "java", "html", "css", "js") }
                         val imgExts = remember { setOf("jpg", "jpeg", "png", "webp", "bmp", "gif", "heic") }
+                        val videoExts = remember { setOf("mp4", "mkv", "avi", "mov", "webm", "3gp", "m4v", "flv", "ts") }
                         val audioExts = remember { setOf("mp3", "wav", "flac", "m4a", "ogg", "aac", "opus") }
+                        val isPickerMode = remember { intent?.action == Intent.ACTION_GET_CONTENT }
                         fun handleOpen(file: File) {
+                            if (isPickerMode && file.isFile) {
+                                runCatching {
+                                    val uri = FileProvider.getUriForFile(appContext, "${applicationContext.packageName}.fileprovider", file)
+                                    val res = Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    setResult(RESULT_OK, res)
+                                    finish()
+                                }
+                                return
+                            }
                             MiuiXFilesPreferences.addHistory(appContext, file)
                             val ext = file.extension.lowercase()
                             when {
                                 ext in textExts -> overlayStack.add(Screen.TextEditor(file))
                                 ext in imgExts -> overlayStack.add(Screen.ImageViewer(file))
+                                ext in videoExts -> overlayStack.add(Screen.VideoPlayer(file))
                                 ext in audioExts -> overlayStack.add(Screen.AudioPlayer(file))
-                                ext == "zip" || ext == "apk" -> overlayStack.add(Screen.ZipViewer(file))
+                                miuix.files.core.storage.ArchiveManager.isSupportedArchive(file) -> overlayStack.add(Screen.ZipViewer(file))
                                 else -> openFile(file)
                             }
                         }
@@ -330,13 +355,16 @@ class MainActivity : ComponentActivity() {
                                     onTabClose = onCloseTab,
                                     onMenuClick = { drawerOpen = true },
                                     onCleaner = { overlayStack.add(Screen.Cleaner) },
-                                    onCloud = { overlayStack.add(Screen.Network("Unidade de Nuvem")) },
+                                    onCloud = { overlayStack.add(Screen.Network("Unidade de Nuvem", cloud = true)) },
                                     onCategory = { openOrSwitchWindow(Screen.Category(it)) },
                                     onSender = { overlayStack.add(Screen.Sender) },
                                     onTextEditor = { overlayStack.add(Screen.TextEditor(null)) },
                                     onNetwork = { overlayStack.add(Screen.Network("Rede Local (LAN)")) },
                                     onViewPc = { overlayStack.add(Screen.ViewOnPc) },
-                                    onAppManager = { openOrSwitchWindow(Screen.Category(FileCategory.APPS)) }
+                                    onAppManager = { openOrSwitchWindow(Screen.Category(FileCategory.APPS)) },
+                                    onHideList = { overlayStack.add(Screen.HideList) },
+                                    onDownloader = { overlayStack.add(Screen.Downloader) },
+                                    onGestures = { overlayStack.add(Screen.Gestures) }
                                 )
                                 is Screen.TextEditor -> TextEditorScreen(
                                     initialFile = screen.file,
@@ -345,6 +373,42 @@ class MainActivity : ComponentActivity() {
                                 is Screen.ImageViewer -> ImageViewerScreen(
                                     file = screen.file,
                                     onBack = { if (overlayStack.isNotEmpty()) overlayStack.removeAt(overlayStack.lastIndex) }
+                                )
+                                is Screen.VideoPlayer -> VideoPlayerScreen(
+                                    file = screen.file,
+                                    onBack = { if (overlayStack.isNotEmpty()) overlayStack.removeAt(overlayStack.lastIndex) }
+                                )
+                                is Screen.HideList -> HideListScreen(
+                                    onBack = { if (overlayStack.isNotEmpty()) overlayStack.removeAt(overlayStack.lastIndex) },
+                                    onOpenDir = { dir ->
+                                        overlayStack.clear()
+                                        openOrSwitchWindow(Screen.Explorer(dir))
+                                    },
+                                    onOpenFile = { handleOpen(it) }
+                                )
+                                is Screen.Downloader -> DownloaderScreen(
+                                    onBack = { if (overlayStack.isNotEmpty()) overlayStack.removeAt(overlayStack.lastIndex) },
+                                    onOpenFile = { handleOpen(it) },
+                                    onOpenDownloadsDir = { dir ->
+                                        overlayStack.clear()
+                                        openOrSwitchWindow(Screen.Explorer(dir))
+                                    }
+                                )
+                                is Screen.Gestures -> GestureScreen(
+                                    onBack = { if (overlayStack.isNotEmpty()) overlayStack.removeAt(overlayStack.lastIndex) },
+                                    onExecuteAction = { act ->
+                                        if (overlayStack.isNotEmpty()) overlayStack.removeAt(overlayStack.lastIndex)
+                                        when (act) {
+                                            GestureAction.DOWNLOADS -> openOrSwitchWindow(Screen.Category(FileCategory.DOWNLOADS))
+                                            GestureAction.IMAGES -> openOrSwitchWindow(Screen.Category(FileCategory.IMAGES))
+                                            GestureAction.CLEANER -> overlayStack.add(Screen.Cleaner)
+                                            GestureAction.ANALYZER -> overlayStack.add(Screen.Analyzer)
+                                            GestureAction.HIDE_LIST -> overlayStack.add(Screen.HideList)
+                                            GestureAction.DOWNLOADER -> overlayStack.add(Screen.Downloader)
+                                            GestureAction.SENDER -> overlayStack.add(Screen.Sender)
+                                            GestureAction.SETTINGS -> overlayStack.add(Screen.Settings)
+                                        }
+                                    }
                                 )
                                 is Screen.ZipViewer -> ZipViewerScreen(
                                     zipFile = screen.file,
@@ -382,7 +446,7 @@ class MainActivity : ComponentActivity() {
                                 is Screen.FtpServer -> FtpServerScreen(
                                     onBack = { if (overlayStack.isNotEmpty()) overlayStack.removeAt(overlayStack.lastIndex) }
                                 )
-                                is Screen.Sender -> SenderScreen(
+                                is Screen.Sender -> SenderP2pScreen(
                                     onBack = { if (overlayStack.isNotEmpty()) overlayStack.removeAt(overlayStack.lastIndex) }
                                 )
                                 is Screen.Explorer -> {
@@ -536,6 +600,18 @@ class MainActivity : ComponentActivity() {
                                     } else {
                                         handleOpen(fav)
                                     }
+                                },
+                                onHideList = {
+                                    drawerOpen = false
+                                    overlayStack.add(Screen.HideList)
+                                },
+                                onDownloader = {
+                                    drawerOpen = false
+                                    overlayStack.add(Screen.Downloader)
+                                },
+                                onGestures = {
+                                    drawerOpen = false
+                                    overlayStack.add(Screen.Gestures)
                                 }
                             )
                         }
@@ -591,6 +667,31 @@ class MainActivity : ComponentActivity() {
                 1001
             )
         }
+    }
+
+    private fun handleIncomingSendIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        } ?: return
+        Thread {
+            runCatching {
+                val outDir = MiuiXFilesPreferences.downloadDir(this).apply { mkdirs() }
+                val name = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null }
+                    ?: "salvo_${System.currentTimeMillis()}"
+                val outFile = File(outDir, name)
+                contentResolver.openInputStream(uri)?.use { input ->
+                    outFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                StorageManager.invalidateCaches()
+                runOnUiThread {
+                    Toast.makeText(this, "Salvo em Downloads: ${outFile.name}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     private fun openFile(file: File) {

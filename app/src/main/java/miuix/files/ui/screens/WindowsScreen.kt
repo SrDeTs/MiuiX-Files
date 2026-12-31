@@ -215,7 +215,10 @@ fun ToolsScreen(
     onTextEditor: () -> Unit,
     onNetwork: () -> Unit,
     onViewPc: () -> Unit,
-    onAppManager: () -> Unit
+    onAppManager: () -> Unit,
+    onHideList: () -> Unit = {},
+    onDownloader: () -> Unit = {},
+    onGestures: () -> Unit = {}
 ) {
     val cleaner = ToolItem("Cleaner", R.drawable.es_tool_cleaner, onCleaner)
     val cloud = ToolItem("Unid. de nuvem", R.drawable.es_tool_cloud, onCloud)
@@ -224,9 +227,11 @@ fun ToolsScreen(
     val editor = ToolItem("Editor de texto", R.drawable.es_tool_texteditor, onTextEditor)
     val network = ToolItem("Rede", R.drawable.es_tool_network, onNetwork)
     val recycle = ToolItem("Reciclagem", R.drawable.es_tool_recycle) { onCategory(FileCategory.RECYCLE_BIN) }
-    val downloads = ToolItem("Downloader", R.drawable.es_tool_downloader) { onCategory(FileCategory.DOWNLOADS) }
+    val downloads = ToolItem("Downloader", R.drawable.es_tool_downloader, onDownloader)
     val viewPc = ToolItem("Ver no PC", R.drawable.es_tool_viewpc, onViewPc)
     val apps = ToolItem("APP", R.drawable.es_cat_app, onAppManager)
+    val hideList = ToolItem("Ocultos", R.drawable.toolbar_hidelist, onHideList)
+    val gestures = ToolItem("Gestos", R.drawable.toolbar_gesture, onGestures)
 
     Column(Modifier.fillMaxSize().background(EsBgColor)) {
         EsTopHeader(
@@ -242,8 +247,8 @@ fun ToolsScreen(
             contentPadding = PaddingValues(10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item { EsToolSection("Minhas Ferramentas", listOf(cleaner, cloud, archive, sender, editor, network, recycle, downloads, viewPc)) }
-            item { EsToolSection("Gerenciamento de Arquivos", listOf(cleaner, recycle, archive, downloads, editor, apps)) }
+            item { EsToolSection("Minhas Ferramentas", listOf(cleaner, cloud, archive, sender, editor, network, recycle, downloads, viewPc, hideList, gestures)) }
+            item { EsToolSection("Gerenciamento de Arquivos", listOf(cleaner, recycle, archive, downloads, editor, apps, hideList, gestures)) }
             item { EsToolSection("Conexão Remota", listOf(cloud, network)) }
             item { EsToolSection("Transferência de Arquivo", listOf(sender, viewPc)) }
         }

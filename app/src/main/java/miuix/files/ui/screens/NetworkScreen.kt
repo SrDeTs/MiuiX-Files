@@ -79,7 +79,7 @@ import java.io.File
 import java.net.NetworkInterface
 import java.util.UUID
 
-private val LAN_PROTOCOLS = listOf(RemoteProtocol.SMB, RemoteProtocol.FTP)
+private val LAN_PROTOCOLS = listOf(RemoteProtocol.SMB, RemoteProtocol.FTP, RemoteProtocol.SFTP)
 private val CLOUD_PROTOCOLS = listOf(RemoteProtocol.WEBDAV)
 
 private fun protocolsFor(cloud: Boolean) = if (cloud) CLOUD_PROTOCOLS else LAN_PROTOCOLS
@@ -131,6 +131,10 @@ fun NetworkScreen(
     }
     var manage by remember { mutableStateOf<RemoteConnection?>(null) }
     var confirmDelete by remember { mutableStateOf<RemoteConnection?>(null) }
+    var scanningLan by remember { mutableStateOf(false) }
+    var scanProgress by remember { mutableFloatStateOf(0f) }
+    var discoveredHosts by remember { mutableStateOf<List<miuix.files.core.net.DiscoveredHost>>(emptyList()) }
+    val scope = rememberCoroutineScope()
     BackHandler(onBack = onBack)
 
     EsSubScreen(title, onBack, actions = { TextButton(text = "Adicionar", onClick = { onEdit(null) }) }) {
@@ -171,15 +175,62 @@ fun NetworkScreen(
                 }
             }
             if (!cloud) {
-                item { SmallTitle(text = "Rede local", insideMargin = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) }
+                item { SmallTitle(text = "Escanear Rede Local (LAN)", insideMargin = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) }
                 item {
                     NetworkCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Endereço IPv4: $ip", fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("IPv4 local: $ip", fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
+                                TextButton(
+                                    text = if (scanningLan) "Escaneando..." else "Escanear LAN",
+                                    enabled = !scanningLan,
+                                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                                    onClick = {
+                                        scanningLan = true
+                                        scanProgress = 0.05f
+                                        scope.launch {
+                                            discoveredHosts = miuix.files.core.net.LanScanner.scanSubnet(ip) { p ->
+                                                scanProgress = p
+                                            }
+                                            scanningLan = false
+                                        }
+                                    }
+                                )
+                            }
+                            if (scanningLan) {
+                                top.yukonga.miuix.kmp.basic.LinearProgressIndicator(progress = scanProgress, height = 4.dp)
+                            }
                             Text(
                                 "Interfaces ativas: ${interfaces.joinToString { it.displayName }.ifEmpty { "Wi-Fi / Dados" }}",
                                 fontSize = 12.sp, color = EsTextSecondary
                             )
+                            if (discoveredHosts.isNotEmpty()) {
+                                discoveredHosts.forEach { host ->
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                val newConn = RemoteConnection(
+                                                    id = UUID.randomUUID().toString(),
+                                                    name = "${host.protocol.label} (${host.ip})",
+                                                    protocol = host.protocol,
+                                                    host = host.ip,
+                                                    port = host.port,
+                                                    path = "",
+                                                    username = ""
+                                                )
+                                                ConnectionStore.save(context, newConn, "")
+                                                refreshTick++
+                                                onEdit(newConn.id)
+                                            }
+                                            .padding(vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("${host.ip}:${host.port}", fontSize = 13.sp, color = EsTextPrimary, modifier = Modifier.weight(1f))
+                                        Text("${host.protocol.label} → Configurar", fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -203,6 +254,39 @@ fun NetworkScreen(
                             Column(Modifier.weight(1f)) {
                                 Text("Servidor Remoto (Ver no PC)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = EsTextPrimary)
                                 Text("Compartilhar arquivos via HTTP no navegador", fontSize = 12.sp, color = EsTextSecondary)
+                            }
+                        }
+                    }
+                }
+            } else {
+                item { SmallTitle(text = "Provedores de Nuvem (WebDAV rápido)", insideMargin = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) }
+                val cloudPresets = listOf(
+                    Triple("Nextcloud / OwnCloud", "https://seu-servidor/remote.php/dav/files/usuario/", "WebDAV"),
+                    Triple("Koofr", "https://app.koofr.net/dav/Koofr/", "WebDAV"),
+                    Triple("Yandex Disk", "https://webdav.yandex.com/", "WebDAV"),
+                    Triple("pCloud", "https://webdav.pcloud.com/", "WebDAV")
+                )
+                items(cloudPresets, key = { it.first }) { (providerName, defaultUrl, subtitle) ->
+                    NetworkCard(onClick = {
+                        val preset = RemoteConnection(
+                            id = UUID.randomUUID().toString(),
+                            name = providerName,
+                            protocol = RemoteProtocol.WEBDAV,
+                            host = defaultUrl,
+                            port = 0,
+                            path = "",
+                            username = ""
+                        )
+                        ConnectionStore.save(context, preset, "")
+                        refreshTick++
+                        onEdit(preset.id)
+                    }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Image(painterResource(R.drawable.es_tool_cloud), null, Modifier.size(34.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(providerName, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = EsTextPrimary)
+                                Text("$subtitle • Toque para configurar", fontSize = 12.sp, color = EsTextSecondary)
                             }
                         }
                     }

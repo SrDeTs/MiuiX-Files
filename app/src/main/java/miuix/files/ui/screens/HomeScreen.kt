@@ -495,7 +495,10 @@ fun EsDrawer(
     onViewPc: () -> Unit = {},
     onSender: () -> Unit = {},
     onTextEditor: () -> Unit = {},
-    onOpenFavorite: (File) -> Unit = {}
+    onOpenFavorite: (File) -> Unit = {},
+    onHideList: () -> Unit = {},
+    onDownloader: () -> Unit = {},
+    onGestures: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences(miuix.files.ui.theme.MiuiXFilesPreferences.PREFS_NAME, android.content.Context.MODE_PRIVATE) }
@@ -584,6 +587,9 @@ fun EsDrawer(
                 item { DrawerItem(R.drawable.toolbar_sender, "Transferir", onSender) }
                 item { DrawerItem(R.drawable.toolbar_remoteplay, "Ver no PC", onViewPc) }
                 item { DrawerItem(R.drawable.toolbar_edit, "Editor de texto", onTextEditor) }
+                item { DrawerItem(R.drawable.toolbar_download, "Downloader (URL)", onDownloader) }
+                item { DrawerItem(R.drawable.toolbar_hidelist, "Lista de Ocultos", onHideList) }
+                item { DrawerItem(R.drawable.toolbar_gesture, "Gestos", onGestures) }
                 item { DrawerItem(R.drawable.toolbar_windows, "Rede", onNetwork) }
             }
         }

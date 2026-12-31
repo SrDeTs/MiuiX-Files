@@ -1,0 +1,440 @@
+name: Build All Tests
+
+on:
+  push:
+    branches: ["main"]
+    paths: &test-paths
+      - ".github/workflows/test.yml"
+      - ".github/scripts/affected.py"
+      - ".github/scripts/test_affected.py"
+      - ".editorconfig"
+      - "spotless/**"
+      - "miuix-*/src/**"
+      - "miuix-*/build.gradle.kts"
+      - "example/**"
+      - "baselineprofile/**"
+      - "build-logic/**"
+      - "gradle/**"
+      - "gradlew"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+  pull_request:
+    branches: ["main"]
+    paths: *test-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+jobs:
+  plan:
+    name: Plan Affected Checks
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      run_linux: ${{ steps.plan.outputs.run_linux }}
+      linux_matrix: ${{ steps.plan.outputs.linux_matrix }}
+      run_apple: ${{ steps.plan.outputs.run_apple }}
+      apple_matrix: ${{ steps.plan.outputs.apple_matrix }}
+    steps:
+      - name: Checkout Sources
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compute affected CI targets
+        id: plan
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            python3 .github/scripts/affected.py --full
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            python3 .github/scripts/affected.py --event pull_request --base "$PR_BASE_SHA" --head "$PR_HEAD_SHA"
+          else
+            python3 .github/scripts/affected.py --event push --base "$PUSH_BEFORE_SHA" --head "$COMMIT_SHA"
+          fi
+
+      - name: Test CI planner
+        if: steps.plan.outputs.run_planner_tests == 'true'
+        shell: bash
+        run: python3 .github/scripts/test_affected.py -v
+
+  build:
+    name: Build (${{ matrix.label }})
+    needs: plan
+    if: needs.plan.outputs.run_linux == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.linux_matrix) }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Sources
+        uses: actions/checkout@v7
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: "zulu"
+          java-version: "21"
+      - name: Build with Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+      - name: Install X11 window manager
+        if: matrix.kind == 'desktop'
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y openbox x11-utils xvfb
+      - name: Run test
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GRADLE_TASKS: ${{ matrix.tasks }}
+          TARGET_KIND: ${{ matrix.kind }}
+        run: |
+          read -r -a TASKS <<< "$GRADLE_TASKS"
+          if [ "$TARGET_KIND" = "desktop" ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24 -nolisten tcp" bash -c '
+              openbox --sm-disable &
+              wm_pid=$!
+              for i in {1..50}; do
+                if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q "window id #"; then
+                  break
+                fi
+                sleep 0.1
+              done
+              ./gradlew "$@"
+              status=$?
+              kill "$wm_pid" 2>/dev/null || true
+              exit "$status"
+            ' _ "${TASKS[@]}"
+          else
+            ./gradlew "${TASKS[@]}"
+          fi
+      - name: Upload reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reports-linux-${{ matrix.kind }}
+          path: |
+            **/build/reports/**
+
+  macos:
+    name: Build & Test (${{ matrix.label }} via iDroid)
+    needs: plan
+    if: needs.plan.outputs.run_apple == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.apple_matrix) }}
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 55
+    permissions:
+      contents: read
+      actions: write
+    env:
+      IDROID_WORK_DIR: /tmp/idroid-work
+      IDROID_ROOT: /tmp/idroid-work/root
+      IDROID_TOOLCHAIN_TAG: toolchain-xcode-27.3
+    steps:
+      - name: Checkout Sources
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Provision Apple Xcode on ARM64 Linux (iDroid)
+        id: xcode
+        uses: owngoal-dev/xcodebuild-linux-action-arm64@v1
+        with:
+          work-dir: ${{ env.IDROID_WORK_DIR }}
+          free-disk-space: "false"
+          enable-network: "true"
+          mount-workspace: "true"
+          prepare-swiftpm: "false"
+          toolchain-tag: ${{ env.IDROID_TOOLCHAIN_TAG }}
+          toolchain-extras-asset: ""
+
+      - name: Resolve latest Zulu JDK 21 for macOS arm64
+        id: jdk-meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, urllib.request
+
+          list_url = (
+              "https://api.azul.com/metadata/v1/zulu/packages/"
+              "?java_version=21&os=macos&arch=arm&hw_bitness=64"
+              "&archive_type=tar.gz&java_package_type=jdk"
+              "&javafx_bundled=false&crac_supported=false"
+              "&latest=true&release_status=ga"
+          )
+          with urllib.request.urlopen(list_url, timeout=30) as resp:
+              pkgs = json.load(resp)
+          assert pkgs, "No Zulu JDK 21 macOS arm64 package found"
+          uuid = pkgs[0]["package_uuid"]
+
+          detail_url = f"https://api.azul.com/metadata/v1/zulu/packages/{uuid}"
+          with urllib.request.urlopen(detail_url, timeout=30) as resp:
+              pkg = json.load(resp)
+
+          version = ".".join(str(x) for x in pkg["distro_version"])
+          print(f"version={version}")
+          print(f"url={pkg['download_url']}")
+          print(f"sha256={pkg['sha256_hash']}")
+          PY
+
+      - name: Restore macOS arm64 JDK 21
+        id: jdk
+        uses: actions/cache/restore@v6
+        with:
+          path: /tmp/idroid-work/root/opt/jdk
+          key: macos-idroid-jdk-v1-${{ steps.jdk-meta.outputs.version }}
+
+      - name: Install macOS arm64 JDK 21
+        if: steps.jdk.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          JDK_URL: ${{ steps.jdk-meta.outputs.url }}
+          JDK_SHA256: ${{ steps.jdk-meta.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          TMP_JDK="$(mktemp -d)"
+          trap 'rm -rf "$TMP_JDK"' EXIT
+
+          ARCHIVE="$TMP_JDK/zulu-jdk21-macos-arm64.tar.gz"
+          curl -fsSL "$JDK_URL" -o "$ARCHIVE"
+          echo "${JDK_SHA256}  ${ARCHIVE}" | sha256sum --check -
+          tar -xzf "$ARCHIVE" -C "$TMP_JDK"
+
+          JDK_HOME="$(find "$TMP_JDK" -type d -path '*/Contents/Home' -print -quit)"
+          if [ -z "$JDK_HOME" ]; then
+            JAVA_BIN="$(find "$TMP_JDK" -type f -path '*/bin/java' -print -quit)"
+            JDK_HOME="$(dirname "$(dirname "$JAVA_BIN")")"
+          fi
+          test -x "$JDK_HOME/bin/java"
+
+          rm -rf "$IDROID_ROOT/opt/jdk"
+          mkdir -p "$IDROID_ROOT/opt"
+          mv "$JDK_HOME" "$IDROID_ROOT/opt/jdk"
+
+      - name: Save macOS arm64 JDK 21
+        if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && matrix.name == 'macos' && steps.jdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: /tmp/idroid-work/root/opt/jdk
+          key: ${{ steps.jdk.outputs.cache-primary-key }}
+
+      - name: Restore Kotlin/Native toolchain
+        id: konan
+        uses: actions/cache/restore@v6
+        with:
+          path: /tmp/idroid-work/root/work/konan
+          key: macos-idroid-konan-${{ matrix.name }}-v1-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            macos-idroid-konan-${{ matrix.name }}-v1-
+
+      - name: Restore Gradle caches
+        id: gradle-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            /tmp/idroid-work/root/work/gradle-home/caches/modules-2
+            /tmp/idroid-work/root/work/gradle-home/caches/jars-9
+            /tmp/idroid-work/root/work/gradle-home/caches/*/generated-gradle-jars
+            /tmp/idroid-work/root/work/gradle-home/caches/*/transforms
+            /tmp/idroid-work/root/work/gradle-home/wrapper
+          key: macos-idroid-gradle-${{ matrix.name }}-v2-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            macos-idroid-gradle-${{ matrix.name }}-v2-
+            macos-idroid-gradle-${{ matrix.name }}-v1-
+
+      - name: Restore Gradle build cache
+        id: gradle-build-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            /tmp/idroid-work/root/work/gradle-home/caches/build-cache-1
+            /tmp/idroid-work/root/work/gradle-home/caches/*/kotlin-dsl
+          key: macos-idroid-build-cache-${{ matrix.name }}-v1-${{ github.sha }}
+          restore-keys: |
+            macos-idroid-build-cache-${{ matrix.name }}-v1-
+
+      - name: Run ${{ matrix.label }} inside macOS guest (ikernel)
+        shell: bash
+        env:
+          GRADLE_TASKS: ${{ matrix.tasks }}
+          APPLE_SDK: ${{ matrix.sdk }}
+        run: |
+          set -euo pipefail
+          cat <<'EOF' > "$IDROID_ROOT/work/test-macos.sh"
+          #!/bin/bash
+          set -euo pipefail
+
+          SDK="$1"
+          shift
+
+          export JAVA_HOME="/opt/jdk"
+          export PATH="${JAVA_HOME}/bin:${PATH}"
+          export GRADLE_USER_HOME="/work/gradle-home"
+          export GRADLE_OPTS="-Xmx4g -Dfile.encoding=UTF-8"
+          export KONAN_DATA_DIR="/work/konan"
+          export TMPDIR="/tmp"
+          export CI="true"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="safe.directory"
+          export GIT_CONFIG_VALUE_0="*"
+
+          /usr/bin/sw_vers
+          java -version
+          /usr/bin/xcrun --sdk "$SDK" --show-sdk-path
+
+          cd /work/workspace
+          ./gradlew "$@" \
+            --no-daemon \
+            --no-watch-fs \
+            --max-workers=2 \
+            --stacktrace
+          EOF
+          chmod +x "$IDROID_ROOT/work/test-macos.sh"
+
+          read -r -a TASKS <<< "$GRADLE_TASKS"
+          "${{ steps.xcode.outputs.runner }}" \
+            --root "${{ steps.xcode.outputs.root }}" \
+            --ikernel "${{ steps.xcode.outputs.ikernel }}" \
+            --timeout 2400 \
+            -- /bin/bash /work/test-macos.sh "$APPLE_SDK" "${TASKS[@]}"
+
+      - name: Save Kotlin/Native toolchain
+        if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.konan.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: /tmp/idroid-work/root/work/konan
+          key: ${{ steps.konan.outputs.cache-primary-key }}
+
+      - name: Prepare Gradle caches before saving
+        if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (steps.gradle-cache.outputs.cache-hit != 'true' || steps.gradle-build-cache.outputs.cache-hit != 'true')
+        shell: bash
+        run: |
+          GRADLE_VER="$(sed -nE 's#^distributionUrl=.*gradle-(.+)-(bin|all)\.zip.*#\1#p' gradle/wrapper/gradle-wrapper.properties)"
+          if [ -n "$GRADLE_VER" ] && [ -d "$IDROID_ROOT/work/gradle-home/caches" ]; then
+            find "$IDROID_ROOT/work/gradle-home/caches" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9]+\.[0-9]+.*' ! -name "$GRADLE_VER" -exec rm -rf {} + 2>/dev/null || true
+          fi
+          find "$IDROID_ROOT/work/gradle-home" -name '*.lock' -delete 2>/dev/null || true
+          find "$IDROID_ROOT/work/gradle-home/caches/build-cache-1" -maxdepth 1 -type f ! -name 'gc.properties' -mtime +7 -delete 2>/dev/null || true
+
+      - name: Save Gradle caches
+        if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            /tmp/idroid-work/root/work/gradle-home/caches/modules-2
+            /tmp/idroid-work/root/work/gradle-home/caches/jars-9
+            /tmp/idroid-work/root/work/gradle-home/caches/*/generated-gradle-jars
+            /tmp/idroid-work/root/work/gradle-home/caches/*/transforms
+            /tmp/idroid-work/root/work/gradle-home/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+
+      - name: Save Gradle build cache
+        if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.gradle-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            /tmp/idroid-work/root/work/gradle-home/caches/build-cache-1
+            /tmp/idroid-work/root/work/gradle-home/caches/*/kotlin-dsl
+          key: ${{ steps.gradle-build-cache.outputs.cache-primary-key }}
+
+      - name: Prune superseded iDroid caches
+        if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MATRIX_NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/$GITHUB_REF_NAME" --jq '.object.sha')
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo 'The default branch has advanced. Skipping cache pruning.'
+            exit 0
+          fi
+
+          gh api --paginate --slurp \
+            "repos/$GH_REPO/actions/caches?ref=refs/heads/$GITHUB_REF_NAME&per_page=100&sort=last_accessed_at&direction=desc" \
+            > "$RUNNER_TEMP/caches.json"
+
+          python3 - "$GH_REPO" "$RUNNER_TEMP/caches.json" "$MATRIX_NAME" <<'PY'
+          import json, subprocess, sys
+
+          repo, path, matrix_name = sys.argv[1], sys.argv[2], sys.argv[3]
+          with open(path, encoding="utf-8") as fh:
+              pages = json.load(fh)
+          caches = [c for page in pages for c in page.get("actions_caches", [])]
+          caches.sort(
+              key=lambda c: (c.get("last_accessed_at") or "", c.get("created_at") or "", c.get("id") or 0),
+              reverse=True,
+          )
+
+          prefixes = [
+              f"macos-idroid-konan-{matrix_name}-",
+              f"macos-idroid-gradle-{matrix_name}-",
+              f"macos-idroid-build-cache-{matrix_name}-",
+          ]
+          retired_prefixes = []
+          if matrix_name == "macos":
+              prefixes.append("macos-idroid-jdk-")
+              retired_prefixes.extend([
+                  "macos-idroid-env-",
+                  "macos-idroid-konan-v1-",
+                  "macos-idroid-gradle-v1-",
+              ])
+
+          kept = set()
+          reclaimed = 0
+          deleted = 0
+          for cache in caches:
+              key = cache.get("key") or ""
+              retired = next((p for p in retired_prefixes if key.startswith(p)), None)
+              prefix = next((p for p in prefixes if key.startswith(p)), None)
+              if retired is None and prefix is None:
+                  continue
+              size_mb = (cache.get("size_in_bytes") or 0) / (1024 * 1024)
+              if retired is None and prefix not in kept:
+                  kept.add(prefix)
+                  print(f"keep   [{prefix}] {key} ({size_mb:.1f} MiB)")
+                  continue
+              cid = cache["id"]
+              label = retired or prefix
+              res = subprocess.run(
+                  ["gh", "api", "--method", "DELETE", f"repos/{repo}/actions/caches/{cid}"],
+                  capture_output=True,
+                  text=True,
+              )
+              if res.returncode == 0:
+                  deleted += 1
+                  reclaimed += cache.get("size_in_bytes") or 0
+                  print(f"delete [{label}] {key} ({size_mb:.1f} MiB)")
+              else:
+                  print(f"warn   failed to delete {key} (id={cid}): {res.stderr.strip()}")
+
+          print(f"Pruned {deleted} superseded cache(s), reclaimed {reclaimed / (1024 * 1024):.1f} MiB.")
+          PY
+
+      - name: Upload reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reports-${{ matrix.name }}
+          path: |
+            **/build/reports/**
