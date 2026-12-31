@@ -11,3 +11,6 @@
 *.apk
 readroid_tool/
 *.salive
+
+# Cópia local do código do MIUIX (só consulta)
+/miuix-main/
